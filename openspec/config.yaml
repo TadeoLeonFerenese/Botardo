@@ -1,0 +1,47 @@
+# openspec/config.yaml
+schema: spec-driven
+
+context: |
+  Tech stack: Node 24 LTS + TypeScript strict (ESM), Fastify v5, Zod, SQLite via drizzle-orm + @libsql/client, Pino, ws
+  Architecture: Hexagonal — src/domain (pure, 100% coverage), src/application (use cases), src/infrastructure (adapters)
+  Testing: Vitest + @vitest/coverage-v8 (Strict TDD) — pending bootstrap
+  Style: ESLint + Prettier (pending bootstrap); conventional commits, no AI attribution
+  Security: fail-closed — TESTNET default, Spot only, idempotent clientOrderId, circuit breaker, no secrets in repo/logs
+
+strict_tdd: true
+
+rules:
+  proposal:
+    - Include rollback plan for risky changes
+    - Identify affected modules/packages
+    - Flag any change touching order execution, risk limits or secrets as HIGH risk
+  specs:
+    - Use Given/When/Then format for scenarios
+    - Use RFC 2119 keywords (MUST, SHALL, SHOULD, MAY)
+  design:
+    - Include sequence diagrams for complex flows
+    - Document architecture decisions with rationale
+    - Domain layer MUST NOT import network, DB or process.env
+  tasks:
+    - Group tasks by phase (infrastructure, implementation, testing)
+    - Use hierarchical numbering (1.1, 1.2, etc.)
+    - Keep tasks small enough to complete in one session
+  apply:
+    - Follow existing code patterns and conventions
+    - RED-GREEN-REFACTOR for every behavior
+    - Never run npm run build unless explicitly requested
+  verify:
+    - Run typecheck, lint, format:check and vitest run
+    - Compare implementation against every spec scenario
+  archive:
+    - Warn before merging destructive deltas (large removals)
+
+testing:
+  strict_tdd: true
+  test_command: "npx vitest run"
+  coverage_command: "npx vitest run --coverage"
+  coverage_threshold: "100% on src/domain/**"
+  typecheck_command: "npm run typecheck"
+  lint_command: "npm run lint"
+  format_command: "npm run format:check"
+  status: "installed"

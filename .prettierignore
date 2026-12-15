@@ -1,0 +1,8 @@
+dist/
+coverage/
+node_modules/
+openspec/
+.atl/
+package-lock.json
+AGENT.md
+

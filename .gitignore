@@ -1,0 +1,29 @@
+# Environment secrets (fail-closed: allow only documented templates)
+.env
+.env.*
+!.env.example
+
+# Local SQLite database & runtime data
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Dependencies
+node_modules/
+
+# Build & test outputs
+dist/
+coverage/
+*.tsbuildinfo
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
