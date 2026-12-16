@@ -1,0 +1,176 @@
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import Fastify, { type FastifyInstance } from 'fastify';
+import type { Logger } from 'pino';
+import { z } from 'zod';
+import { reactivateBot, triggerKillSwitch } from '../../application/botControlUseCases.ts';
+import { reconcilePendingOrders } from '../../application/reconcilePendingOrders.ts';
+import type { ExchangeMode } from '../../domain/exchangeMode.ts';
+import type { AlertNotifierPort } from '../../domain/ports/alertNotifierPort.ts';
+import type { BotRepositoryPort } from '../../domain/ports/botRepositoryPort.ts';
+import type { ExchangePort } from '../../domain/ports/exchangePort.ts';
+import { verifyBearerToken } from './bearerAuth.ts';
+
+const DEFAULT_RATE_LIMIT_MAX = 60;
+const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
+
+const killSwitchBodySchema = z.object({
+  actor: z.string().trim().min(1, { error: 'actor is required' }),
+  reason: z.string().trim().min(1, { error: 'reason is required' }),
+});
+
+const reactivateBodySchema = z.object({
+  actor: z.string().trim().min(1, { error: 'actor is required' }),
+  confirmation: z.string(),
+});
+
+export interface HttpControlServerDeps {
+  readonly mode: ExchangeMode;
+  readonly apiBearerToken?: string;
+  readonly repository: BotRepositoryPort;
+  readonly exchange: ExchangePort;
+  readonly alerts: AlertNotifierPort;
+  readonly logger?: Logger;
+  readonly corsOrigins?: readonly string[] | false;
+  readonly rateLimitMax?: number;
+  readonly rateLimitWindowMs?: number;
+  readonly nowMs?: () => number;
+}
+
+export async function createHttpControlServer(
+  deps: HttpControlServerDeps,
+): Promise<FastifyInstance> {
+  const app = Fastify({ logger: false });
+
+  await app.register(helmet);
+  await app.register(cors, {
+    origin:
+      deps.corsOrigins === undefined || deps.corsOrigins === false ? false : [...deps.corsOrigins],
+  });
+  await app.register(rateLimit, {
+    max: deps.rateLimitMax ?? DEFAULT_RATE_LIMIT_MAX,
+    timeWindow: deps.rateLimitWindowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS,
+  });
+
+  app.setErrorHandler((error, _request, reply) => {
+    const statusCode =
+      typeof error === 'object' &&
+      error !== null &&
+      'statusCode' in error &&
+      typeof (error as { readonly statusCode?: unknown }).statusCode === 'number'
+        ? (error as { readonly statusCode: number }).statusCode
+        : 500;
+
+    if (statusCode === 429) {
+      return reply.code(429).send({ error: 'RATE_LIMIT_EXCEEDED' });
+    }
+
+    deps.logger?.error({ err: error }, 'Unhandled HTTP control server error');
+    return reply.code(500).send({ error: 'INTERNAL_ERROR' });
+  });
+
+  app.get('/health', async (_request, reply) => {
+    const riskState = await deps.repository.getBotRiskState();
+    return reply.code(200).send({
+      status: 'ok',
+      mode: deps.mode,
+      riskState,
+    });
+  });
+
+  await app.register(
+    (v1) => {
+      v1.addHook('onRequest', async (request, reply) => {
+        const authResult = verifyBearerToken(request.headers.authorization, deps.apiBearerToken);
+        if (authResult === 'NOT_CONFIGURED') {
+          return reply.code(503).send({ error: 'AUTH_NOT_CONFIGURED' });
+        }
+        if (authResult === 'UNAUTHORIZED') {
+          return reply.code(401).send({ error: 'UNAUTHORIZED' });
+        }
+        return undefined;
+      });
+
+      v1.get('/bot/status', async (_request, reply) => {
+        const [riskState, pendingOrders] = await Promise.all([
+          deps.repository.getBotRiskState(),
+          deps.repository.listOrdersPendingReconciliation(),
+        ]);
+
+        return reply.code(200).send({
+          mode: deps.mode,
+          riskState,
+          pendingOrdersCount: pendingOrders.length,
+        });
+      });
+
+      v1.post('/bot/kill-switch', async (request, reply) => {
+        const parsed = killSwitchBodySchema.safeParse(request.body);
+        if (!parsed.success) {
+          return reply.code(400).send({ error: 'INVALID_BODY' });
+        }
+
+        const nowMs = (deps.nowMs ?? Date.now)();
+        const result = await triggerKillSwitch(
+          {
+            repository: deps.repository,
+            alerts: deps.alerts,
+          },
+          { ...parsed.data, nowMs },
+        );
+
+        return reply.code(200).send({
+          ok: true,
+          riskState: result.state,
+        });
+      });
+
+      v1.post('/bot/reactivate', async (request, reply) => {
+        const parsed = reactivateBodySchema.safeParse(request.body);
+        if (!parsed.success) {
+          return reply.code(400).send({ error: 'INVALID_BODY' });
+        }
+
+        const nowMs = (deps.nowMs ?? Date.now)();
+        const result = await reactivateBot(
+          {
+            repository: deps.repository,
+            alerts: deps.alerts,
+          },
+          { ...parsed.data, nowMs },
+        );
+
+        if (!result.ok) {
+          return reply.code(400).send({ ok: false, reason: result.reason });
+        }
+
+        return reply.code(200).send({
+          ok: true,
+          riskState: result.state,
+        });
+      });
+
+      v1.post('/bot/reconcile', async (_request, reply) => {
+        const nowMs = (deps.nowMs ?? Date.now)();
+        const report = await reconcilePendingOrders(
+          {
+            exchange: deps.exchange,
+            repository: deps.repository,
+            alerts: deps.alerts,
+          },
+          nowMs,
+        );
+
+        return reply.code(200).send({
+          reconciledCount: report.updated,
+          unresolvedCount: report.unresolved.length,
+          errorCount: report.errors.length,
+        });
+      });
+    },
+    { prefix: '/v1' },
+  );
+
+  return app;
+}
