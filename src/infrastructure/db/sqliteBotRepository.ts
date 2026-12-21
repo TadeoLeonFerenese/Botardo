@@ -1,4 +1,4 @@
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, desc, eq, inArray } from 'drizzle-orm';
 import { type ExchangeMode, isExchangeMode } from '../../domain/exchangeMode.ts';
 import {
   ORDER_SIDES,
@@ -219,6 +219,51 @@ export function createSqliteBotRepository(db: BotDatabase): BotRepositoryPort {
         metadataJson: event.metadata !== undefined ? JSON.stringify(event.metadata) : null,
         createdAtMs: event.createdAtMs,
       });
+    },
+  };
+}
+
+export interface StoredAuditEvent {
+  readonly id: number;
+  readonly eventType: string;
+  readonly actor: string;
+  readonly reason: string;
+  readonly createdAtMs: number;
+}
+
+export interface DashboardReader {
+  listRecentOrders(limit: number): Promise<readonly SpotOrder[]>;
+  listRecentAuditEvents(limit: number): Promise<readonly StoredAuditEvent[]>;
+}
+
+export function createSqliteDashboardReader(db: BotDatabase): DashboardReader {
+  return {
+    async listRecentOrders(limit: number): Promise<readonly SpotOrder[]> {
+      const rows = await db
+        .select()
+        .from(orders)
+        .orderBy(desc(orders.updatedAtMs))
+        .limit(Math.max(1, Math.min(limit, 50)));
+      return Object.freeze(rows.map(hydrateOrder));
+    },
+
+    async listRecentAuditEvents(limit: number): Promise<readonly StoredAuditEvent[]> {
+      const rows = await db
+        .select()
+        .from(auditEvents)
+        .orderBy(desc(auditEvents.createdAtMs))
+        .limit(Math.max(1, Math.min(limit, 50)));
+      return Object.freeze(
+        rows.map((row) =>
+          Object.freeze({
+            id: row.id,
+            eventType: row.eventType,
+            actor: row.actor,
+            reason: row.reason,
+            createdAtMs: row.createdAtMs,
+          }),
+        ),
+      );
     },
   };
 }

@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { createTelemetryStore } from '../../application/telemetryStore.ts';
 import type { AlertEvent, AlertNotifierPort } from '../../domain/ports/alertNotifierPort.ts';
 import type { SpotSymbolRules } from '../../domain/ports/exchangePort.ts';
 import { parseDecimal, ZERO_DECIMAL } from '../../domain/risk/decimal.ts';
 import { openDatabase } from '../db/client.ts';
-import { createSqliteBotRepository } from '../db/sqliteBotRepository.ts';
+import {
+  createSqliteBotRepository,
+  createSqliteDashboardReader,
+} from '../db/sqliteBotRepository.ts';
+import { createSqlitePositionLedger } from '../db/sqlitePositionLedger.ts';
 import { createShadowExchangeAdapter } from '../exchanges/shadowExchangeAdapter.ts';
 import { createHttpControlServer } from './server.ts';
 
@@ -187,6 +192,65 @@ describe('httpControlServer', () => {
       });
 
       expect(sentAlerts).toHaveLength(2);
+    } finally {
+      await server.close();
+      dbHandle.close();
+    }
+  });
+
+  it('serves CSP-safe dashboard HTML, external JS, and secret-free live telemetry snapshot', async () => {
+    const dbHandle = await openDatabase(':memory:');
+    const repository = createSqliteBotRepository(dbHandle.db);
+    const ledger = createSqlitePositionLedger(dbHandle.db);
+    const dashboardReader = createSqliteDashboardReader(dbHandle.db);
+    const telemetry = createTelemetryStore();
+    telemetry.recordCycle(
+      'BTCUSDT',
+      {
+        outcome: 'HOLD',
+        reason: 'NO_SIGNAL',
+        latestPrice: parseDecimal('67000'),
+        indicators: {
+          fastEma: parseDecimal('66900'),
+          slowEma: parseDecimal('66800'),
+          rsi: parseDecimal('55'),
+          atr: parseDecimal('150'),
+        },
+      },
+      1_700_000_000_000,
+    );
+
+    const server = await createHttpControlServer({
+      mode: 'TESTNET',
+      apiBearerToken: TEST_TOKEN,
+      repository,
+      exchange: makeShadowExchange(),
+      alerts: { notify: () => Promise.resolve() },
+      ledger,
+      dashboardReader,
+      getTelemetry: () => telemetry.getSnapshot(),
+      nowMs: () => 1_700_000_000_000,
+    });
+
+    try {
+      const htmlRes = await server.inject({ method: 'GET', url: '/' });
+      expect(htmlRes.statusCode).toBe(200);
+      expect(htmlRes.headers['content-type']).toContain('text/html');
+      expect(htmlRes.body).toContain('<script src="/dashboard.js" defer></script>');
+
+      const jsRes = await server.inject({ method: 'GET', url: '/dashboard.js' });
+      expect(jsRes.statusCode).toBe(200);
+      expect(jsRes.headers['content-type']).toContain('application/javascript');
+
+      const snapRes = await server.inject({ method: 'GET', url: '/dashboard/snapshot' });
+      expect(snapRes.statusCode).toBe(200);
+      expect(snapRes.body).not.toContain(TEST_TOKEN);
+      expect(snapRes.json()).toMatchObject({
+        mode: 'TESTNET',
+        riskState: 'ACTIVE',
+        dailyPnlUsd: '0',
+        symbols: [{ symbol: 'BTCUSDT', latestPrice: '67000', outcome: 'HOLD' }],
+      });
     } finally {
       await server.close();
       dbHandle.close();

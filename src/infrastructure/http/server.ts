@@ -6,11 +6,16 @@ import type { Logger } from 'pino';
 import { z } from 'zod';
 import { reactivateBot, triggerKillSwitch } from '../../application/botControlUseCases.ts';
 import { reconcilePendingOrders } from '../../application/reconcilePendingOrders.ts';
+import type { TelemetrySnapshot } from '../../application/telemetryStore.ts';
 import type { ExchangeMode } from '../../domain/exchangeMode.ts';
 import type { AlertNotifierPort } from '../../domain/ports/alertNotifierPort.ts';
 import type { BotRepositoryPort } from '../../domain/ports/botRepositoryPort.ts';
 import type { ExchangePort } from '../../domain/ports/exchangePort.ts';
+import type { PositionLedgerPort } from '../../domain/ports/positionLedgerPort.ts';
+import { formatDecimal, ZERO_DECIMAL } from '../../domain/risk/decimal.ts';
+import type { DashboardReader } from '../db/sqliteBotRepository.ts';
 import { verifyBearerToken } from './bearerAuth.ts';
+import { DASHBOARD_HTML, DASHBOARD_JS } from './dashboardAssets.ts';
 
 const DEFAULT_RATE_LIMIT_MAX = 60;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
@@ -31,6 +36,9 @@ export interface HttpControlServerDeps {
   readonly repository: BotRepositoryPort;
   readonly exchange: ExchangePort;
   readonly alerts: AlertNotifierPort;
+  readonly ledger?: PositionLedgerPort;
+  readonly dashboardReader?: DashboardReader;
+  readonly getTelemetry?: () => TelemetrySnapshot;
   readonly logger?: Logger;
   readonly corsOrigins?: readonly string[] | false;
   readonly rateLimitMax?: number;
@@ -68,6 +76,65 @@ export async function createHttpControlServer(
 
     deps.logger?.error({ err: error }, 'Unhandled HTTP control server error');
     return reply.code(500).send({ error: 'INTERNAL_ERROR' });
+  });
+
+  app.get('/', (_request, reply) => {
+    return reply.code(200).type('text/html; charset=utf-8').send(DASHBOARD_HTML);
+  });
+
+  app.get('/dashboard.js', (_request, reply) => {
+    return reply.code(200).type('application/javascript; charset=utf-8').send(DASHBOARD_JS);
+  });
+
+  app.get('/dashboard/snapshot', async (_request, reply) => {
+    const now = (deps.nowMs ?? Date.now)();
+    const utcDay = new Date(now).toISOString().slice(0, 10);
+
+    const [riskState, pendingOrders, openPositions, dailyPnlUsd, recentOrders, recentAuditEvents] =
+      await Promise.all([
+        deps.repository.getBotRiskState(),
+        deps.repository.listOrdersPendingReconciliation(),
+        deps.ledger !== undefined ? deps.ledger.listOpenPositions() : Promise.resolve([]),
+        deps.ledger !== undefined
+          ? deps.ledger.getDailyRealizedPnlUsd(utcDay)
+          : Promise.resolve(ZERO_DECIMAL),
+        deps.dashboardReader !== undefined
+          ? deps.dashboardReader.listRecentOrders(15)
+          : Promise.resolve([]),
+        deps.dashboardReader !== undefined
+          ? deps.dashboardReader.listRecentAuditEvents(15)
+          : Promise.resolve([]),
+      ]);
+
+    const telemetry = deps.getTelemetry?.() ?? { symbols: [], recentTicks: [] };
+
+    return reply.code(200).send({
+      mode: deps.mode,
+      riskState,
+      pendingOrdersCount: pendingOrders.length,
+      dailyPnlUsd: formatDecimal(dailyPnlUsd),
+      updatedAtMs: now,
+      symbols: telemetry.symbols,
+      recentTicks: telemetry.recentTicks,
+      openPositions: openPositions.map((pos) => ({
+        symbol: pos.symbol,
+        quantity: formatDecimal(pos.quantity),
+        entryPrice: formatDecimal(pos.entryPrice),
+        stopLossPct: formatDecimal(pos.stopLossPct),
+        openedAtMs: pos.openedAtMs,
+        updatedAtMs: pos.updatedAtMs,
+      })),
+      recentOrders: recentOrders.map((order) => ({
+        clientOrderId: order.clientOrderId,
+        symbol: order.symbol,
+        side: order.side,
+        quantity: formatDecimal(order.quantity),
+        filledQuantity: formatDecimal(order.filledQuantity),
+        status: order.status,
+        updatedAtMs: order.updatedAtMs,
+      })),
+      recentAuditEvents,
+    });
   });
 
   app.get('/health', async (_request, reply) => {

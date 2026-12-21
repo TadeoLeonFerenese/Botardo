@@ -1,0 +1,15 @@
+change: local-web-dashboard
+artifact_store: hybrid
+execution_mode: auto
+phases:
+  explore: done
+  propose: done
+  spec: done
+  design: done
+  tasks: done
+  apply: done
+  verify: done
+  archive: done
+archived_to: openspec/changes/archive/2026-12-21-local-web-dashboard
+next: none
+updated: 2026-12-21

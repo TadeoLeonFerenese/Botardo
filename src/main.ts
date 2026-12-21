@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { reconcilePendingOrders } from './application/reconcilePendingOrders.ts';
+import { createTelemetryStore } from './application/telemetryStore.ts';
 import { createAutonomousTradingLoop } from './application/tradingLoop.ts';
 import type { AlertNotifierPort } from './domain/ports/alertNotifierPort.ts';
 import type { ExchangePort, SpotSymbolRules } from './domain/ports/exchangePort.ts';
@@ -7,7 +8,10 @@ import { parseDecimal } from './domain/risk/decimal.ts';
 import type { SpotStrategyConfig } from './domain/strategy/spotStrategy.ts';
 import { parseEnv } from './infrastructure/config/env.ts';
 import { openDatabase } from './infrastructure/db/client.ts';
-import { createSqliteBotRepository } from './infrastructure/db/sqliteBotRepository.ts';
+import {
+  createSqliteBotRepository,
+  createSqliteDashboardReader,
+} from './infrastructure/db/sqliteBotRepository.ts';
 import { createSqlitePositionLedger } from './infrastructure/db/sqlitePositionLedger.ts';
 import { createBinanceMarketDataAdapter } from './infrastructure/exchanges/binanceMarketDataAdapter.ts';
 import { createBinanceSpotAdapter } from './infrastructure/exchanges/binanceSpotAdapter.ts';
@@ -56,7 +60,9 @@ export async function startBot(
 
   const dbHandle = await openDatabase(env.databaseUrl);
   const repository = createSqliteBotRepository(dbHandle.db);
+  const dashboardReader = createSqliteDashboardReader(dbHandle.db);
   const ledger = createSqlitePositionLedger(dbHandle.db);
+  const telemetry = createTelemetryStore();
 
   const logAlert: AlertNotifierPort = {
     notify(event) {
@@ -103,7 +109,6 @@ export async function startBot(
       repository,
       ledger,
       exchange,
-      httpTimeoutMs: env.httpTimeoutMs,
       onError: (context, error) => {
         logger.error({ context, err: error }, 'Telegram adapter error');
       },
@@ -146,6 +151,7 @@ export async function startBot(
       alerts,
       validatePrice: (candidate, history) => evaluateFlashOutlier(candidate, history),
       onCycleResult: (symbol, result) => {
+        telemetry.recordCycle(symbol, result);
         logger.info({ symbol, outcome: result.outcome }, 'Trading cycle completed');
       },
       onError: (context, error) => {
@@ -171,6 +177,9 @@ export async function startBot(
     repository,
     exchange,
     alerts,
+    ledger,
+    dashboardReader,
+    getTelemetry: () => telemetry.getSnapshot(),
     logger,
   });
 

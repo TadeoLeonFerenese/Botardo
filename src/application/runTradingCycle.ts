@@ -9,6 +9,7 @@ import {
   evaluateSpotStrategy,
   type SpotStrategyConfig,
   type SpotStrategyDecision,
+  type StrategyIndicatorsSnapshot,
 } from '../domain/strategy/spotStrategy.ts';
 import { executeSpotSignal, type ExecuteSpotSignalResult } from './executeSpotSignal.ts';
 
@@ -53,16 +54,23 @@ export interface TradingCycleInput {
 }
 
 export type TradingCycleResult =
-  | { readonly outcome: 'SKIPPED_OUTLIER'; readonly reason: string }
+  | { readonly outcome: 'SKIPPED_OUTLIER'; readonly reason: string; readonly latestPrice: Decimal }
   | {
       readonly outcome: 'STOP_LOSS_EXECUTED';
+      readonly latestPrice: Decimal;
       readonly executionPrice: Decimal;
       readonly execution: ExecuteSpotSignalResult;
     }
-  | { readonly outcome: 'HOLD'; readonly reason: string }
+  | {
+      readonly outcome: 'HOLD';
+      readonly reason: string;
+      readonly latestPrice: Decimal;
+      readonly indicators?: StrategyIndicatorsSnapshot;
+    }
   | {
       readonly outcome: 'SIGNAL_EXECUTED';
       readonly action: 'BUY' | 'SELL';
+      readonly latestPrice: Decimal;
       readonly executionPrice: Decimal;
       readonly decision: SpotStrategyDecision;
       readonly execution: ExecuteSpotSignalResult;
@@ -93,7 +101,7 @@ export async function runTradingCycle(
         message: `Skipped trading cycle for ${normalizedSymbol}: ${reason}`,
         timestampMs: now,
       });
-      return { outcome: 'SKIPPED_OUTLIER', reason };
+      return { outcome: 'SKIPPED_OUTLIER', reason, latestPrice };
     }
   }
 
@@ -135,7 +143,12 @@ export async function runTradingCycle(
         },
       );
 
-      return { outcome: 'STOP_LOSS_EXECUTED', executionPrice: latestPrice, execution };
+      return {
+        outcome: 'STOP_LOSS_EXECUTED',
+        latestPrice,
+        executionPrice: latestPrice,
+        execution,
+      };
     }
   }
 
@@ -146,7 +159,12 @@ export async function runTradingCycle(
   });
 
   if (decision.action === 'HOLD') {
-    return { outcome: 'HOLD', reason: decision.reason };
+    return {
+      outcome: 'HOLD',
+      reason: decision.reason,
+      latestPrice,
+      ...(decision.indicators !== undefined ? { indicators: decision.indicators } : {}),
+    };
   }
 
   const requestedUsd =
@@ -183,6 +201,7 @@ export async function runTradingCycle(
   return {
     outcome: 'SIGNAL_EXECUTED',
     action: decision.action,
+    latestPrice,
     executionPrice: latestPrice,
     decision,
     execution,

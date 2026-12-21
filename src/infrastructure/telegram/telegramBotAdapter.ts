@@ -7,7 +7,7 @@ import type { PositionLedgerPort } from '../../domain/ports/positionLedgerPort.t
 import { handleTelegramCommand } from './telegramCommandRouter.ts';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
-const MAX_SEND_TIMEOUT_MS = 3000;
+const MAX_TELEGRAM_TIMEOUT_MS = 8000;
 const DEFAULT_POLL_INTERVAL_MS = 5000;
 
 const telegramUpdateSchema = z.object({
@@ -57,8 +57,8 @@ function sanitizeTelegramError(error: unknown, botToken: string): Error {
 export function createTelegramBotAdapter(options: TelegramBotAdapterOptions): TelegramBotAdapter {
   const fetchImpl = options.fetchFn ?? fetch;
   const sendTimeoutMs = Math.min(
-    Math.max(options.httpTimeoutMs ?? MAX_SEND_TIMEOUT_MS, 500),
-    MAX_SEND_TIMEOUT_MS,
+    Math.max(options.httpTimeoutMs ?? MAX_TELEGRAM_TIMEOUT_MS, 500),
+    MAX_TELEGRAM_TIMEOUT_MS,
   );
   const pollIntervalMs = Math.max(options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS, 1000);
 
