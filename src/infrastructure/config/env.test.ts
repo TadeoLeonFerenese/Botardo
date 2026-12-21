@@ -50,6 +50,11 @@ describe('parseEnv (fail-closed env-config)', () => {
       maxCapitalUsd: 1000,
       maxPositionUsd: 100,
       maxDailyLossPct: 2,
+      tradingEnabled: false,
+      tradingSymbols: ['BTCUSDT'],
+      tradingInterval: '15m',
+      tradingPollMs: 60_000,
+      tradingNotionalUsd: 50,
     });
     expect(Object.isFrozen(env)).toBe(true);
     expect('apiBearerToken' in env).toBe(false);
@@ -208,8 +213,32 @@ describe('parseEnv (fail-closed env-config)', () => {
     expect(env.host).toBe('127.0.0.1');
     expect(env.port).toBe(3001);
     expect(env.httpTimeoutMs).toBe(3000);
+    expect(env.tradingEnabled).toBe(false);
+    expect(env.tradingSymbols).toEqual(['BTCUSDT']);
+    expect(env.tradingInterval).toBe('15m');
     expect('apiBearerToken' in env).toBe(false);
     expect('binanceApiKey' in env).toBe(false);
     expect('binanceApiSecret' in env).toBe(false);
+  });
+
+  it('validates trading loop settings and keeps TRADING_ENABLED fail-closed by default', () => {
+    const custom = parseEnv({
+      TRADING_ENABLED: 'true',
+      TRADING_SYMBOLS: ' btcusdt , ethusdt ',
+      TRADING_INTERVAL: '1h',
+      TRADING_POLL_MS: '15000',
+      TRADING_NOTIONAL_USD: '40',
+    });
+    expect(custom.tradingEnabled).toBe(true);
+    expect(custom.tradingSymbols).toEqual(['BTCUSDT', 'ETHUSDT']);
+    expect(custom.tradingInterval).toBe('1h');
+    expect(custom.tradingPollMs).toBe(15_000);
+    expect(custom.tradingNotionalUsd).toBe(40);
+
+    expect(() => parseEnv({ TRADING_POLL_MS: '1000' })).toThrow(EnvConfigError);
+    expect(() => parseEnv({ TRADING_NOTIONAL_USD: '500', MAX_POSITION_USD: '100' })).toThrow(
+      EnvConfigError,
+    );
+    expect(() => parseEnv({ TRADING_SYMBOLS: ' , ' })).toThrow(EnvConfigError);
   });
 });

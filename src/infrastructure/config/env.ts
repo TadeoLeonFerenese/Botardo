@@ -4,6 +4,7 @@ import {
   EXCHANGE_MODES,
   type ExchangeMode,
 } from '../../domain/exchangeMode.ts';
+import type { CandleInterval } from '../../domain/ports/marketDataPort.ts';
 import { LOG_LEVELS, type LogLevel } from '../logging/logger.ts';
 
 export const DEFAULT_TESTNET_BASE_URL = 'https://testnet.binance.vision';
@@ -21,6 +22,12 @@ const MIN_BEARER_TOKEN_LENGTH = 32;
 const TESTNET_DEFAULT_MAX_CAPITAL_USD = 1000;
 const TESTNET_DEFAULT_MAX_POSITION_USD = 100;
 const TESTNET_DEFAULT_MAX_DAILY_LOSS_PCT = 2;
+const DEFAULT_TRADING_SYMBOLS: readonly string[] = ['BTCUSDT'];
+const DEFAULT_TRADING_INTERVAL: CandleInterval = '15m';
+const DEFAULT_TRADING_POLL_MS = 60_000;
+const MIN_TRADING_POLL_MS = 5_000;
+const DEFAULT_TRADING_NOTIONAL_USD = 50;
+const VALID_CANDLE_INTERVALS = ['1m', '5m', '15m', '1h', '4h', '1d'] as const;
 
 const LIVE_BINANCE_HOST_RE = /^api\d*\.binance\.com$/i;
 const TESTNET_BINANCE_HOST_RE = /^testnet\.binance\.vision$/i;
@@ -51,6 +58,11 @@ export interface BaseAppEnv {
   readonly maxCapitalUsd: number;
   readonly maxPositionUsd: number;
   readonly maxDailyLossPct: number;
+  readonly tradingEnabled: boolean;
+  readonly tradingSymbols: readonly string[];
+  readonly tradingInterval: CandleInterval;
+  readonly tradingPollMs: number;
+  readonly tradingNotionalUsd: number;
 }
 
 export interface TestnetEnv extends BaseAppEnv {
@@ -120,6 +132,15 @@ const rawEnvSchema = z.object({
   API_BEARER_TOKEN: z.string().optional(),
   BINANCE_API_KEY: z.string().optional(),
   BINANCE_API_SECRET: z.string().optional(),
+  TRADING_ENABLED: z.enum(['true', 'false'], { error: 'Must be true or false' }).default('false'),
+  TRADING_SYMBOLS: z.string().optional(),
+  TRADING_INTERVAL: z
+    .enum(VALID_CANDLE_INTERVALS, {
+      error: `Must be one of: ${VALID_CANDLE_INTERVALS.join(', ')}`,
+    })
+    .default(DEFAULT_TRADING_INTERVAL),
+  TRADING_POLL_MS: optionalInteger,
+  TRADING_NOTIONAL_USD: optionalFiniteNumber,
 });
 
 function validateBaseUrl(
@@ -244,9 +265,41 @@ export function parseEnv(
     issues.push({ field: 'MAX_DAILY_LOSS_PCT', message: 'Must be > 0 and <= 100' });
   }
 
+  const tradingPollMs = data.TRADING_POLL_MS ?? DEFAULT_TRADING_POLL_MS;
+  if (tradingPollMs < MIN_TRADING_POLL_MS) {
+    issues.push({
+      field: 'TRADING_POLL_MS',
+      message: `Must be at least ${String(MIN_TRADING_POLL_MS)} ms`,
+    });
+  }
+
+  const parsedSymbols =
+    data.TRADING_SYMBOLS !== undefined
+      ? data.TRADING_SYMBOLS.split(',')
+          .map((item) => item.trim().toUpperCase())
+          .filter((item) => item.length > 0)
+      : [...DEFAULT_TRADING_SYMBOLS];
+  if (parsedSymbols.length === 0) {
+    issues.push({ field: 'TRADING_SYMBOLS', message: 'Must include at least one symbol' });
+  }
+
+  const effectiveMaxPositionUsd = maxPositionUsd ?? TESTNET_DEFAULT_MAX_POSITION_USD;
+  const tradingNotionalUsd =
+    data.TRADING_NOTIONAL_USD ?? Math.min(effectiveMaxPositionUsd, DEFAULT_TRADING_NOTIONAL_USD);
+  if (tradingNotionalUsd <= 0 || tradingNotionalUsd > effectiveMaxPositionUsd) {
+    issues.push({
+      field: 'TRADING_NOTIONAL_USD',
+      message: 'Must be > 0 and <= MAX_POSITION_USD',
+    });
+  }
+
   if (issues.length > 0) {
     throw new EnvConfigError(issues);
   }
+
+  const tradingEnabled = data.TRADING_ENABLED === 'true';
+  const tradingSymbols = Object.freeze(parsedSymbols);
+  const tradingInterval: CandleInterval = data.TRADING_INTERVAL;
 
   if (data.EXCHANGE_MODE === 'LIVE') {
     if (
@@ -271,6 +324,11 @@ export function parseEnv(
       maxCapitalUsd,
       maxPositionUsd,
       maxDailyLossPct,
+      tradingEnabled,
+      tradingSymbols,
+      tradingInterval,
+      tradingPollMs,
+      tradingNotionalUsd,
       apiBearerToken: data.API_BEARER_TOKEN,
       binanceApiKey: data.BINANCE_API_KEY,
       binanceApiSecret: data.BINANCE_API_SECRET,
@@ -289,6 +347,11 @@ export function parseEnv(
     maxCapitalUsd: maxCapitalUsd ?? TESTNET_DEFAULT_MAX_CAPITAL_USD,
     maxPositionUsd: maxPositionUsd ?? TESTNET_DEFAULT_MAX_POSITION_USD,
     maxDailyLossPct: maxDailyLossPct ?? TESTNET_DEFAULT_MAX_DAILY_LOSS_PCT,
+    tradingEnabled,
+    tradingSymbols,
+    tradingInterval,
+    tradingPollMs,
+    tradingNotionalUsd,
     ...(data.API_BEARER_TOKEN !== undefined ? { apiBearerToken: data.API_BEARER_TOKEN } : {}),
     ...(data.BINANCE_API_KEY !== undefined ? { binanceApiKey: data.BINANCE_API_KEY } : {}),
     ...(data.BINANCE_API_SECRET !== undefined ? { binanceApiSecret: data.BINANCE_API_SECRET } : {}),

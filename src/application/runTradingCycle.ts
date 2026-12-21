@@ -54,11 +54,16 @@ export interface TradingCycleInput {
 
 export type TradingCycleResult =
   | { readonly outcome: 'SKIPPED_OUTLIER'; readonly reason: string }
-  | { readonly outcome: 'STOP_LOSS_EXECUTED'; readonly execution: ExecuteSpotSignalResult }
+  | {
+      readonly outcome: 'STOP_LOSS_EXECUTED';
+      readonly executionPrice: Decimal;
+      readonly execution: ExecuteSpotSignalResult;
+    }
   | { readonly outcome: 'HOLD'; readonly reason: string }
   | {
       readonly outcome: 'SIGNAL_EXECUTED';
       readonly action: 'BUY' | 'SELL';
+      readonly executionPrice: Decimal;
       readonly decision: SpotStrategyDecision;
       readonly execution: ExecuteSpotSignalResult;
     };
@@ -130,7 +135,7 @@ export async function runTradingCycle(
         },
       );
 
-      return { outcome: 'STOP_LOSS_EXECUTED', execution };
+      return { outcome: 'STOP_LOSS_EXECUTED', executionPrice: latestPrice, execution };
     }
   }
 
@@ -178,6 +183,7 @@ export async function runTradingCycle(
   return {
     outcome: 'SIGNAL_EXECUTED',
     action: decision.action,
+    executionPrice: latestPrice,
     decision,
     execution,
   };

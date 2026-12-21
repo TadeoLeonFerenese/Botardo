@@ -46,6 +46,19 @@ const BOOTSTRAP_STATEMENTS: readonly string[] = [
     metadata_json TEXT,
     created_at_ms INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS open_positions (
+    symbol TEXT PRIMARY KEY,
+    quantity TEXT NOT NULL,
+    entry_price TEXT NOT NULL,
+    stop_loss_pct TEXT NOT NULL,
+    opened_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS daily_pnl (
+    utc_day TEXT PRIMARY KEY,
+    realized_pnl_usd TEXT NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+  )`,
 ];
 
 function ensureParentDirectory(databaseUrl: string): void {

@@ -8,6 +8,7 @@ export interface SignalTarget {
 }
 
 export interface GracefulShutdownOptions {
+  readonly stopLoop?: () => void;
   readonly closeServer: () => Promise<void>;
   readonly closeDatabase: () => void;
   readonly logger?: Logger;
@@ -34,6 +35,13 @@ export function registerGracefulShutdown(options: GracefulShutdownOptions): () =
 
     void (async () => {
       let exitCode = 0;
+      try {
+        options.stopLoop?.();
+      } catch (error) {
+        exitCode = 1;
+        options.logger?.error({ err: error, signal }, 'Error while stopping trading loop');
+      }
+
       try {
         await options.closeServer();
       } catch (error) {

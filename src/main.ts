@@ -1,16 +1,48 @@
 import { pathToFileURL } from 'node:url';
 import { reconcilePendingOrders } from './application/reconcilePendingOrders.ts';
+import { createAutonomousTradingLoop } from './application/tradingLoop.ts';
 import type { AlertNotifierPort } from './domain/ports/alertNotifierPort.ts';
-import type { ExchangePort } from './domain/ports/exchangePort.ts';
+import type { ExchangePort, SpotSymbolRules } from './domain/ports/exchangePort.ts';
 import { parseDecimal } from './domain/risk/decimal.ts';
+import type { SpotStrategyConfig } from './domain/strategy/spotStrategy.ts';
 import { parseEnv } from './infrastructure/config/env.ts';
 import { openDatabase } from './infrastructure/db/client.ts';
 import { createSqliteBotRepository } from './infrastructure/db/sqliteBotRepository.ts';
+import { createSqlitePositionLedger } from './infrastructure/db/sqlitePositionLedger.ts';
+import { createBinanceMarketDataAdapter } from './infrastructure/exchanges/binanceMarketDataAdapter.ts';
 import { createBinanceSpotAdapter } from './infrastructure/exchanges/binanceSpotAdapter.ts';
+import { evaluateFlashOutlier } from './infrastructure/exchanges/flashOutlierFilter.ts';
 import { createShadowExchangeAdapter } from './infrastructure/exchanges/shadowExchangeAdapter.ts';
 import { createHttpControlServer } from './infrastructure/http/server.ts';
 import { createLogger } from './infrastructure/logging/logger.ts';
 import { registerGracefulShutdown } from './infrastructure/runtime/lifecycle.ts';
+
+const DEFAULT_STRATEGY_CONFIG: SpotStrategyConfig = {
+  strategyId: 'ema-rsi-spot-v1',
+  fastEmaPeriod: 9,
+  slowEmaPeriod: 21,
+  rsiPeriod: 14,
+  rsiBuyMin: parseDecimal('50'),
+  rsiBuyMax: parseDecimal('70'),
+  rsiOverboughtExit: parseDecimal('78'),
+  atrPeriod: 14,
+  atrStopMultiplier: parseDecimal('2'),
+  minStopLossPct: parseDecimal('1'),
+  maxStopLossPct: parseDecimal('5'),
+};
+
+function buildDefaultShadowRules(symbols: readonly string[]): Record<string, SpotSymbolRules> {
+  const rules: Record<string, SpotSymbolRules> = {};
+  for (const symbol of symbols) {
+    rules[symbol] = {
+      symbol,
+      stepSize: parseDecimal('0.0001'),
+      minNotionalUsd: parseDecimal('10'),
+      tickSize: parseDecimal('0.01'),
+    };
+  }
+  return rules;
+}
 
 export async function startBot(
   rawEnv: Readonly<Record<string, string | undefined>> = process.env,
@@ -20,6 +52,7 @@ export async function startBot(
 
   const dbHandle = await openDatabase(env.databaseUrl);
   const repository = createSqliteBotRepository(dbHandle.db);
+  const ledger = createSqlitePositionLedger(dbHandle.db);
 
   const alerts: AlertNotifierPort = {
     notify(event) {
@@ -33,6 +66,11 @@ export async function startBot(
       return Promise.resolve();
     },
   };
+
+  const marketData = createBinanceMarketDataAdapter({
+    baseUrl: env.exchangeBaseUrl,
+    httpTimeoutMs: env.httpTimeoutMs,
+  });
 
   const exchange: ExchangePort =
     env.binanceApiKey !== undefined && env.binanceApiSecret !== undefined
@@ -48,9 +86,8 @@ export async function startBot(
             feeBps: parseDecimal('10'),
             slippageBps: parseDecimal('5'),
           },
-          symbolRules: {},
-          getReferencePrice: (symbol) =>
-            Promise.reject(new Error(`No reference price feed configured for ${symbol}`)),
+          symbolRules: buildDefaultShadowRules(env.tradingSymbols),
+          getReferencePrice: (symbol) => marketData.getLatestPrice(symbol),
         });
 
   const reconciliation = await reconcilePendingOrders({
@@ -70,6 +107,35 @@ export async function startBot(
     'Startup order reconciliation completed',
   );
 
+  const tradingLoop = createAutonomousTradingLoop(
+    {
+      mode: env.exchangeMode,
+      marketData,
+      exchange,
+      repository,
+      ledger,
+      alerts,
+      validatePrice: (candidate, history) => evaluateFlashOutlier(candidate, history),
+      onCycleResult: (symbol, result) => {
+        logger.info({ symbol, outcome: result.outcome }, 'Trading cycle completed');
+      },
+      onError: (context, error) => {
+        logger.error({ context, err: error }, 'Trading loop error');
+      },
+    },
+    {
+      symbols: env.tradingSymbols,
+      interval: env.tradingInterval,
+      candleLimit: 60,
+      pollMs: env.tradingPollMs,
+      strategyConfig: DEFAULT_STRATEGY_CONFIG,
+      tradeNotionalUsd: parseDecimal(String(env.tradingNotionalUsd)),
+      maxCapitalUsd: parseDecimal(String(env.maxCapitalUsd)),
+      maxPositionUsd: parseDecimal(String(env.maxPositionUsd)),
+      maxDailyLossPct: parseDecimal(String(env.maxDailyLossPct)),
+    },
+  );
+
   const server = await createHttpControlServer({
     mode: env.exchangeMode,
     ...(env.apiBearerToken !== undefined ? { apiBearerToken: env.apiBearerToken } : {}),
@@ -80,6 +146,9 @@ export async function startBot(
   });
 
   registerGracefulShutdown({
+    stopLoop: () => {
+      tradingLoop.stop();
+    },
     closeServer: () => server.close(),
     closeDatabase: () => {
       dbHandle.close();
@@ -88,7 +157,25 @@ export async function startBot(
   });
 
   await server.listen({ host: env.host, port: env.port });
-  logger.info({ host: env.host, port: env.port, mode: env.exchangeMode }, 'Botardo HTTP API ready');
+  logger.info(
+    {
+      host: env.host,
+      port: env.port,
+      mode: env.exchangeMode,
+      tradingEnabled: env.tradingEnabled,
+      symbols: env.tradingSymbols,
+      interval: env.tradingInterval,
+    },
+    'Botardo HTTP API ready',
+  );
+
+  if (env.tradingEnabled) {
+    tradingLoop.start();
+    logger.info(
+      { symbols: env.tradingSymbols, interval: env.tradingInterval, pollMs: env.tradingPollMs },
+      'Autonomous trading loop started',
+    );
+  }
 }
 
 const isDirectExecution =
