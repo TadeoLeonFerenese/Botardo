@@ -16,6 +16,10 @@ import { createShadowExchangeAdapter } from './infrastructure/exchanges/shadowEx
 import { createHttpControlServer } from './infrastructure/http/server.ts';
 import { createLogger } from './infrastructure/logging/logger.ts';
 import { registerGracefulShutdown } from './infrastructure/runtime/lifecycle.ts';
+import {
+  createTelegramBotAdapter,
+  type TelegramBotAdapter,
+} from './infrastructure/telegram/telegramBotAdapter.ts';
 
 const DEFAULT_STRATEGY_CONFIG: SpotStrategyConfig = {
   strategyId: 'ema-rsi-spot-v1',
@@ -54,7 +58,7 @@ export async function startBot(
   const repository = createSqliteBotRepository(dbHandle.db);
   const ledger = createSqlitePositionLedger(dbHandle.db);
 
-  const alerts: AlertNotifierPort = {
+  const logAlert: AlertNotifierPort = {
     notify(event) {
       if (event.severity === 'CRITICAL') {
         logger.error({ alert: event }, event.message);
@@ -89,6 +93,31 @@ export async function startBot(
           symbolRules: buildDefaultShadowRules(env.tradingSymbols),
           getReferencePrice: (symbol) => marketData.getLatestPrice(symbol),
         });
+
+  let telegramBot: TelegramBotAdapter | undefined;
+  if (env.telegramBotToken !== undefined && env.telegramAllowedChatId !== undefined) {
+    telegramBot = createTelegramBotAdapter({
+      botToken: env.telegramBotToken,
+      allowedChatId: env.telegramAllowedChatId,
+      mode: env.exchangeMode,
+      repository,
+      ledger,
+      exchange,
+      httpTimeoutMs: env.httpTimeoutMs,
+      onError: (context, error) => {
+        logger.error({ context, err: error }, 'Telegram adapter error');
+      },
+    });
+  }
+
+  const alerts: AlertNotifierPort = {
+    async notify(event) {
+      await logAlert.notify(event);
+      if (telegramBot !== undefined) {
+        await telegramBot.notify(event);
+      }
+    },
+  };
 
   const reconciliation = await reconcilePendingOrders({
     exchange,
@@ -148,6 +177,7 @@ export async function startBot(
   registerGracefulShutdown({
     stopLoop: () => {
       tradingLoop.stop();
+      telegramBot?.stop();
     },
     closeServer: () => server.close(),
     closeDatabase: () => {
@@ -163,11 +193,17 @@ export async function startBot(
       port: env.port,
       mode: env.exchangeMode,
       tradingEnabled: env.tradingEnabled,
+      telegramEnabled: telegramBot !== undefined,
       symbols: env.tradingSymbols,
       interval: env.tradingInterval,
     },
     'Botardo HTTP API ready',
   );
+
+  if (telegramBot !== undefined) {
+    telegramBot.start();
+    logger.info('Telegram control bot polling started');
+  }
 
   if (env.tradingEnabled) {
     tradingLoop.start();

@@ -241,4 +241,34 @@ describe('parseEnv (fail-closed env-config)', () => {
     );
     expect(() => parseEnv({ TRADING_SYMBOLS: ' , ' })).toThrow(EnvConfigError);
   });
+
+  it('enforces paired fail-closed Telegram configuration without leaking raw token', () => {
+    const valid = parseEnv({
+      TELEGRAM_BOT_TOKEN: '123456:valid-token-value',
+      TELEGRAM_ALLOWED_CHAT_ID: '987654321',
+    });
+    expect(valid.telegramBotToken).toBe('123456:valid-token-value');
+    expect(valid.telegramAllowedChatId).toBe('987654321');
+
+    const secretToken = '123456:SUPER_SECRET_BOT_TOKEN';
+    let caught: unknown;
+    try {
+      parseEnv({ TELEGRAM_BOT_TOKEN: secretToken });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(EnvConfigError);
+    const serialized = caught instanceof Error ? caught.message : '';
+    expect(serialized).toContain('TELEGRAM_ALLOWED_CHAT_ID');
+    expect(serialized).not.toContain(secretToken);
+
+    expect(() => parseEnv({ TELEGRAM_ALLOWED_CHAT_ID: '987654321' })).toThrow(EnvConfigError);
+    expect(() =>
+      parseEnv({
+        TELEGRAM_BOT_TOKEN: '123456:abc',
+        TELEGRAM_ALLOWED_CHAT_ID: 'not-numeric',
+      }),
+    ).toThrow(EnvConfigError);
+  });
 });

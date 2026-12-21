@@ -31,6 +31,7 @@ const VALID_CANDLE_INTERVALS = ['1m', '5m', '15m', '1h', '4h', '1d'] as const;
 
 const LIVE_BINANCE_HOST_RE = /^api\d*\.binance\.com$/i;
 const TESTNET_BINANCE_HOST_RE = /^testnet\.binance\.vision$/i;
+const TELEGRAM_CHAT_ID_RE = /^-?\d+$/;
 
 export interface EnvValidationIssue {
   readonly field: string;
@@ -63,6 +64,8 @@ export interface BaseAppEnv {
   readonly tradingInterval: CandleInterval;
   readonly tradingPollMs: number;
   readonly tradingNotionalUsd: number;
+  readonly telegramBotToken?: string;
+  readonly telegramAllowedChatId?: string;
 }
 
 export interface TestnetEnv extends BaseAppEnv {
@@ -141,6 +144,8 @@ const rawEnvSchema = z.object({
     .default(DEFAULT_TRADING_INTERVAL),
   TRADING_POLL_MS: optionalInteger,
   TRADING_NOTIONAL_USD: optionalFiniteNumber,
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_ALLOWED_CHAT_ID: z.string().optional(),
 });
 
 function validateBaseUrl(
@@ -293,6 +298,29 @@ export function parseEnv(
     });
   }
 
+  const hasTelegramToken = data.TELEGRAM_BOT_TOKEN !== undefined;
+  const hasTelegramChatId = data.TELEGRAM_ALLOWED_CHAT_ID !== undefined;
+  if (hasTelegramToken && !hasTelegramChatId) {
+    issues.push({
+      field: 'TELEGRAM_ALLOWED_CHAT_ID',
+      message: 'Required when TELEGRAM_BOT_TOKEN is set',
+    });
+  } else if (!hasTelegramToken && hasTelegramChatId) {
+    issues.push({
+      field: 'TELEGRAM_BOT_TOKEN',
+      message: 'Required when TELEGRAM_ALLOWED_CHAT_ID is set',
+    });
+  }
+  if (
+    data.TELEGRAM_ALLOWED_CHAT_ID !== undefined &&
+    !TELEGRAM_CHAT_ID_RE.test(data.TELEGRAM_ALLOWED_CHAT_ID)
+  ) {
+    issues.push({
+      field: 'TELEGRAM_ALLOWED_CHAT_ID',
+      message: 'Must be a numeric Telegram chat ID',
+    });
+  }
+
   if (issues.length > 0) {
     throw new EnvConfigError(issues);
   }
@@ -329,6 +357,12 @@ export function parseEnv(
       tradingInterval,
       tradingPollMs,
       tradingNotionalUsd,
+      ...(data.TELEGRAM_BOT_TOKEN !== undefined
+        ? { telegramBotToken: data.TELEGRAM_BOT_TOKEN }
+        : {}),
+      ...(data.TELEGRAM_ALLOWED_CHAT_ID !== undefined
+        ? { telegramAllowedChatId: data.TELEGRAM_ALLOWED_CHAT_ID }
+        : {}),
       apiBearerToken: data.API_BEARER_TOKEN,
       binanceApiKey: data.BINANCE_API_KEY,
       binanceApiSecret: data.BINANCE_API_SECRET,
@@ -352,6 +386,10 @@ export function parseEnv(
     tradingInterval,
     tradingPollMs,
     tradingNotionalUsd,
+    ...(data.TELEGRAM_BOT_TOKEN !== undefined ? { telegramBotToken: data.TELEGRAM_BOT_TOKEN } : {}),
+    ...(data.TELEGRAM_ALLOWED_CHAT_ID !== undefined
+      ? { telegramAllowedChatId: data.TELEGRAM_ALLOWED_CHAT_ID }
+      : {}),
     ...(data.API_BEARER_TOKEN !== undefined ? { apiBearerToken: data.API_BEARER_TOKEN } : {}),
     ...(data.BINANCE_API_KEY !== undefined ? { binanceApiKey: data.BINANCE_API_KEY } : {}),
     ...(data.BINANCE_API_SECRET !== undefined ? { binanceApiSecret: data.BINANCE_API_SECRET } : {}),
