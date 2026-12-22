@@ -9,6 +9,36 @@ import { handleTelegramCommand } from './telegramCommandRouter.ts';
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
 const MAX_TELEGRAM_TIMEOUT_MS = 8000;
 const DEFAULT_POLL_INTERVAL_MS = 5000;
+const DEFAULT_NON_CRITICAL_COOLDOWN_MS = 15 * 60_000;
+
+const SILENCED_TELEGRAM_CODES: ReadonlySet<string> = new Set(['MARKET_PRICE_OUTLIER']);
+
+const ALWAYS_NOTIFY_CODES: ReadonlySet<string> = new Set([
+  'TRADE_BUY',
+  'TRADE_SELL',
+  'STOP_LOSS_EXECUTED',
+]);
+
+function formatAlertForTelegram(event: AlertEvent): string {
+  switch (event.code) {
+    case 'TRADE_BUY':
+      return `🟢 COMPRA EJECUTADA\n${event.message}`;
+    case 'TRADE_SELL':
+      return `💰 VENTA EJECUTADA\n${event.message}`;
+    case 'STOP_LOSS_EXECUTED':
+      return `🛡️ STOP-LOSS EJECUTADO\n${event.message}`;
+    case 'KILL_SWITCH_TRIGGERED':
+      return `🚨 BOT DETENIDO (Kill Switch)\n${event.message}`;
+    case 'DAILY_LOSS_HALT':
+      return `🚨 LÍMITE DE PÉRDIDA DIARIA ALCANZADO\nBot detenido automáticamente para proteger tu capital.\n${event.message}`;
+    case 'BOT_REACTIVATED':
+      return `✅ BOT REACTIVADO\n${event.message}`;
+    default: {
+      const icon = event.severity === 'CRITICAL' ? '🚨' : event.severity === 'WARN' ? '⚠️' : 'ℹ️';
+      return `${icon} ${event.code}\n${event.message}`;
+    }
+  }
+}
 
 const telegramUpdateSchema = z.object({
   update_id: z.number().int(),
@@ -65,6 +95,7 @@ export function createTelegramBotAdapter(options: TelegramBotAdapterOptions): Te
   let nextOffset = 0;
   let polling = false;
   let timer: ReturnType<typeof setInterval> | null = null;
+  const lastAlertSentAtMs = new Map<string, number>();
 
   async function sendText(text: string): Promise<void> {
     const url = `${TELEGRAM_API_BASE}/bot${options.botToken}/sendMessage`;
@@ -92,7 +123,22 @@ export function createTelegramBotAdapter(options: TelegramBotAdapterOptions): Te
     sendText,
 
     async notify(event: AlertEvent): Promise<void> {
-      const formatted = `[${event.severity}] ${event.code}\n${event.message}`;
+      // Never spam phone with transient outlier noise (kept in Pino logs & web dashboard).
+      if (SILENCED_TELEGRAM_CODES.has(event.code)) {
+        return;
+      }
+
+      const now = (options.nowMs ?? Date.now)();
+      const isUrgent = event.severity === 'CRITICAL' || ALWAYS_NOTIFY_CODES.has(event.code);
+      if (!isUrgent) {
+        const lastSent = lastAlertSentAtMs.get(event.code);
+        if (lastSent !== undefined && now - lastSent < DEFAULT_NON_CRITICAL_COOLDOWN_MS) {
+          return;
+        }
+        lastAlertSentAtMs.set(event.code, now);
+      }
+
+      const formatted = formatAlertForTelegram(event);
       try {
         await sendText(formatted);
       } catch (error) {

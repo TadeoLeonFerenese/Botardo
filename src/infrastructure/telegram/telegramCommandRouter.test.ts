@@ -64,7 +64,7 @@ describe('telegramCommandRouter', () => {
       expect(statusRes.authorized).toBe(true);
       if (statusRes.authorized) {
         expect(statusRes.replyText).toContain('TESTNET');
-        expect(statusRes.replyText).toContain('ACTIVE');
+        expect(statusRes.replyText).toContain('ACTIVO');
       }
 
       // Authorized /killswitch
@@ -101,7 +101,7 @@ describe('telegramCommandRouter', () => {
       });
       expect(reconcileRes.authorized).toBe(true);
       if (reconcileRes.authorized) {
-        expect(reconcileRes.replyText).toContain('checked=0');
+        expect(reconcileRes.replyText).toContain('revisadas=0');
       }
 
       const helpRes = await handleTelegramCommand(deps, {

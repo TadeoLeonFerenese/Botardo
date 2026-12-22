@@ -7,7 +7,14 @@ import type {
   PersistedSpotPosition,
   PositionLedgerPort,
 } from '../domain/ports/positionLedgerPort.ts';
-import { add, type Decimal, mulFloor, sub, ZERO_DECIMAL } from '../domain/risk/decimal.ts';
+import {
+  add,
+  type Decimal,
+  formatDecimal,
+  mulFloor,
+  sub,
+  ZERO_DECIMAL,
+} from '../domain/risk/decimal.ts';
 import type { SpotStrategyConfig } from '../domain/strategy/spotStrategy.ts';
 import { reconcilePendingOrders } from './reconcilePendingOrders.ts';
 import {
@@ -159,6 +166,17 @@ export function createAutonomousTradingLoop(
               openedAtMs: now,
               updatedAtMs: now,
             });
+            await deps.alerts.notify({
+              severity: 'INFO',
+              code: 'TRADE_BUY',
+              message: [
+                `Par: ${symbol}`,
+                `Cantidad: ${formatDecimal(result.execution.order.filledQuantity)}`,
+                `Precio entrada: $${formatDecimal(result.executionPrice)}`,
+                `Stop-Loss: ${formatDecimal(result.decision.suggestedStopLossPct)}%`,
+              ].join('\n'),
+              timestampMs: now,
+            });
           } else if (
             openPosition !== undefined &&
             ((result.outcome === 'STOP_LOSS_EXECUTED' &&
@@ -174,8 +192,26 @@ export function createAutonomousTradingLoop(
               sub(result.executionPrice, openPosition.entryPrice),
               soldQuantity,
             );
-            await deps.ledger.addDailyRealizedPnlUsd(utcDay, realizedDelta, now);
+            const updatedDailyPnl = await deps.ledger.addDailyRealizedPnlUsd(
+              utcDay,
+              realizedDelta,
+              now,
+            );
             await deps.ledger.deleteOpenPosition(symbol);
+            const sign = realizedDelta >= ZERO_DECIMAL ? '+' : '';
+            const daySign = updatedDailyPnl >= ZERO_DECIMAL ? '+' : '';
+            await deps.alerts.notify({
+              severity: 'INFO',
+              code: result.outcome === 'STOP_LOSS_EXECUTED' ? 'STOP_LOSS_EXECUTED' : 'TRADE_SELL',
+              message: [
+                `Par: ${symbol}`,
+                `Cantidad: ${formatDecimal(soldQuantity)}`,
+                `Entrada: $${formatDecimal(openPosition.entryPrice)} -> Salida: $${formatDecimal(result.executionPrice)}`,
+                `Resultado: ${sign}${formatDecimal(realizedDelta)} USD`,
+                `PnL acumulado hoy: ${daySign}${formatDecimal(updatedDailyPnl)} USD`,
+              ].join('\n'),
+              timestampMs: now,
+            });
           }
 
           deps.onCycleResult?.(symbol, result);

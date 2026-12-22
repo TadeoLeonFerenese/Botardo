@@ -5,7 +5,8 @@ import type { AlertNotifierPort } from '../../domain/ports/alertNotifierPort.ts'
 import type { BotRepositoryPort } from '../../domain/ports/botRepositoryPort.ts';
 import type { ExchangePort } from '../../domain/ports/exchangePort.ts';
 import type { PositionLedgerPort } from '../../domain/ports/positionLedgerPort.ts';
-import { formatDecimal } from '../../domain/risk/decimal.ts';
+import type { BotRiskState } from '../../domain/risk/circuitBreaker.ts';
+import { formatDecimal, ZERO_DECIMAL } from '../../domain/risk/decimal.ts';
 
 export interface TelegramCommandRouterDeps {
   readonly mode: ExchangeMode;
@@ -26,13 +27,23 @@ export type TelegramCommandResult =
   { readonly authorized: false } | { readonly authorized: true; readonly replyText: string };
 
 const HELP_TEXT = [
-  'Botardo commands:',
-  '/status — mode, risk state, open positions, daily PnL',
-  '/killswitch [reason] — immediate emergency halt',
-  '/reactivate <confirmation> — restore ACTIVE state',
-  '/reconcile — reconcile pending exchange orders',
-  '/help — show this list',
+  '🤖 Comandos de Botardo:',
+  '/status — ver estado, posiciones abiertas y ganancia/pérdida de hoy',
+  '/killswitch [motivo] — frenar el bot de emergencia',
+  '/reactivate <confirmación> — volver a activar el bot',
+  '/reconcile — sincronizar órdenes pendientes con Binance',
+  '/help — ver esta ayuda',
 ].join('\n');
+
+function formatRiskState(state: BotRiskState): string {
+  if (state === 'ACTIVE') {
+    return '🟢 ACTIVO';
+  }
+  if (state === 'HALTED_KILL_SWITCH') {
+    return '🔴 DETENIDO (Kill Switch)';
+  }
+  return '🔴 DETENIDO (Límite de pérdida diaria)';
+}
 
 function parseCommand(rawText: string): { readonly command: string; readonly args: string } {
   const trimmed = rawText.trim();
@@ -66,35 +77,37 @@ export async function handleTelegramCommand(
 
     const positionsSummary =
       openPositions.length === 0
-        ? 'none'
+        ? 'ninguna'
         : openPositions
             .map(
               (pos) =>
-                `${pos.symbol}:${formatDecimal(pos.quantity)}@${formatDecimal(pos.entryPrice)}`,
+                `${pos.symbol} (${formatDecimal(pos.quantity)} @ $${formatDecimal(pos.entryPrice)}, SL ${formatDecimal(pos.stopLossPct)}%)`,
             )
             .join(', ');
+
+    const pnlSign = dailyPnlUsd >= ZERO_DECIMAL ? '+' : '';
 
     return {
       authorized: true,
       replyText: [
-        `Mode: ${deps.mode}`,
-        `Risk State: ${riskState}`,
-        `Pending Orders: ${String(pendingOrders.length)}`,
-        `Open Positions: ${positionsSummary}`,
-        `Daily Realized PnL (${utcDay}): ${formatDecimal(dailyPnlUsd)} USD`,
+        `📊 Estado de Botardo (${deps.mode})`,
+        `• Estado: ${formatRiskState(riskState)}`,
+        `• Órdenes pendientes: ${String(pendingOrders.length)}`,
+        `• Posiciones abiertas: ${positionsSummary}`,
+        `• Ganancia/Pérdida hoy (${utcDay}): ${pnlSign}${formatDecimal(dailyPnlUsd)} USD`,
       ].join('\n'),
     };
   }
 
   if (command === '/killswitch') {
-    const reason = args.length > 0 ? args : 'Telegram kill switch';
+    const reason = args.length > 0 ? args : 'Detenido manualmente desde Telegram';
     const result = await triggerKillSwitch(
       { repository: deps.repository, alerts: deps.alerts },
       { actor: 'telegram', reason, nowMs: now },
     );
     return {
       authorized: true,
-      replyText: `Kill switch activated. State: ${result.state}`,
+      replyText: `🛑 Kill switch activado.\nEstado actual: ${formatRiskState(result.state)}`,
     };
   }
 
@@ -107,13 +120,13 @@ export async function handleTelegramCommand(
     if (!result.ok) {
       return {
         authorized: true,
-        replyText: `Reactivation rejected (${result.reason}). State remains ${result.state}. Usage: /reactivate <confirmation>`,
+        replyText: `⚠️ No se reactivó (${result.reason}). Sigue en ${formatRiskState(result.state)}.\nUsá: /reactivate <motivo de confirmación>`,
       };
     }
 
     return {
       authorized: true,
-      replyText: `Bot reactivated. State: ${result.state}`,
+      replyText: `✅ Bot reactivado correctamente.\nEstado actual: ${formatRiskState(result.state)}`,
     };
   }
 
@@ -124,7 +137,7 @@ export async function handleTelegramCommand(
     );
     return {
       authorized: true,
-      replyText: `Reconciliation complete: checked=${String(report.checked)}, updated=${String(report.updated)}, unresolved=${String(report.unresolved.length)}, errors=${String(report.errors.length)}`,
+      replyText: `🔄 Reconciliación lista: revisadas=${String(report.checked)}, actualizadas=${String(report.updated)}, sin resolver=${String(report.unresolved.length)}, errores=${String(report.errors.length)}`,
     };
   }
 

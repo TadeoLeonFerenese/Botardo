@@ -99,7 +99,17 @@ describe('telegramBotAdapter', () => {
       const secondPollUrl = fetchMock.mock.calls[2]?.[0];
       expect(secondPollUrl).toContain('offset=102');
 
-      // Outbound alert notify fails with HTTP 500 -> must NOT throw and must NOT leak SECRET_TOKEN
+      // Repetitive MARKET_PRICE_OUTLIER noise MUST be silenced (zero fetch calls)
+      const callsBeforeOutlier = fetchMock.mock.calls.length;
+      await adapter.notify({
+        severity: 'WARN',
+        code: 'MARKET_PRICE_OUTLIER',
+        message: 'Skipped trading cycle for BTCUSDT: FLASH_OUTLIER',
+        timestampMs: 1_700_000_000_000,
+      });
+      expect(fetchMock.mock.calls.length).toBe(callsBeforeOutlier);
+
+      // Outbound CRITICAL alert notify fails with HTTP 500 -> must NOT throw and must NOT leak SECRET_TOKEN
       await expect(
         adapter.notify({
           severity: 'CRITICAL',
