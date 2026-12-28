@@ -79,6 +79,7 @@ describe('sqlitePositionLedger', () => {
       expect(list).toHaveLength(1);
 
       expect(formatDecimal(await secondLedger.getDailyRealizedPnlUsd('2026-12-21'))).toBe('10.25');
+      expect(formatDecimal(await secondLedger.getTotalRealizedPnlUsd())).toBe('10.25');
 
       await secondLedger.deleteOpenPosition('BTCUSDT');
       expect(await secondLedger.getOpenPosition('BTCUSDT')).toBeNull();

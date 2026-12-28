@@ -248,6 +248,10 @@ describe('httpControlServer', () => {
       expect(snapRes.json()).toMatchObject({
         mode: 'TESTNET',
         riskState: 'ACTIVE',
+        initialCapitalUsd: '1000',
+        availableUsd: '1000',
+        totalEquityUsd: '1000',
+        totalRealizedPnlUsd: '0',
         dailyPnlUsd: '0',
         symbols: [{ symbol: 'BTCUSDT', latestPrice: '67000', outcome: 'HOLD' }],
       });

@@ -12,7 +12,15 @@ import type { AlertNotifierPort } from '../../domain/ports/alertNotifierPort.ts'
 import type { BotRepositoryPort } from '../../domain/ports/botRepositoryPort.ts';
 import type { ExchangePort } from '../../domain/ports/exchangePort.ts';
 import type { PositionLedgerPort } from '../../domain/ports/positionLedgerPort.ts';
-import { formatDecimal, ZERO_DECIMAL } from '../../domain/risk/decimal.ts';
+import {
+  add,
+  type Decimal,
+  formatDecimal,
+  mulFloor,
+  parseDecimal,
+  sub,
+  ZERO_DECIMAL,
+} from '../../domain/risk/decimal.ts';
 import type { DashboardReader } from '../db/sqliteBotRepository.ts';
 import { verifyBearerToken } from './bearerAuth.ts';
 import { DASHBOARD_HTML, DASHBOARD_JS } from './dashboardAssets.ts';
@@ -39,6 +47,7 @@ export interface HttpControlServerDeps {
   readonly ledger?: PositionLedgerPort;
   readonly dashboardReader?: DashboardReader;
   readonly getTelemetry?: () => TelemetrySnapshot;
+  readonly initialCapitalUsd?: Decimal;
   readonly logger?: Logger;
   readonly corsOrigins?: readonly string[] | false;
   readonly rateLimitMax?: number;
@@ -90,28 +99,61 @@ export async function createHttpControlServer(
     const now = (deps.nowMs ?? Date.now)();
     const utcDay = new Date(now).toISOString().slice(0, 10);
 
-    const [riskState, pendingOrders, openPositions, dailyPnlUsd, recentOrders, recentAuditEvents] =
-      await Promise.all([
-        deps.repository.getBotRiskState(),
-        deps.repository.listOrdersPendingReconciliation(),
-        deps.ledger !== undefined ? deps.ledger.listOpenPositions() : Promise.resolve([]),
-        deps.ledger !== undefined
-          ? deps.ledger.getDailyRealizedPnlUsd(utcDay)
-          : Promise.resolve(ZERO_DECIMAL),
-        deps.dashboardReader !== undefined
-          ? deps.dashboardReader.listRecentOrders(15)
-          : Promise.resolve([]),
-        deps.dashboardReader !== undefined
-          ? deps.dashboardReader.listRecentAuditEvents(15)
-          : Promise.resolve([]),
-      ]);
+    const [
+      riskState,
+      pendingOrders,
+      openPositions,
+      dailyPnlUsd,
+      totalRealizedPnlUsd,
+      recentOrders,
+      recentAuditEvents,
+    ] = await Promise.all([
+      deps.repository.getBotRiskState(),
+      deps.repository.listOrdersPendingReconciliation(),
+      deps.ledger !== undefined ? deps.ledger.listOpenPositions() : Promise.resolve([]),
+      deps.ledger !== undefined
+        ? deps.ledger.getDailyRealizedPnlUsd(utcDay)
+        : Promise.resolve(ZERO_DECIMAL),
+      deps.ledger !== undefined
+        ? deps.ledger.getTotalRealizedPnlUsd()
+        : Promise.resolve(ZERO_DECIMAL),
+      deps.dashboardReader !== undefined
+        ? deps.dashboardReader.listRecentOrders(15)
+        : Promise.resolve([]),
+      deps.dashboardReader !== undefined
+        ? deps.dashboardReader.listRecentAuditEvents(15)
+        : Promise.resolve([]),
+    ]);
 
     const telemetry = deps.getTelemetry?.() ?? { symbols: [], recentTicks: [] };
+    const priceBySymbol = new Map<string, Decimal>();
+    for (const item of telemetry.symbols) {
+      priceBySymbol.set(item.symbol, parseDecimal(item.latestPrice));
+    }
+
+    let openCostBasisUsd = ZERO_DECIMAL;
+    let inPositionsUsd = ZERO_DECIMAL;
+    for (const pos of openPositions) {
+      const markPrice = priceBySymbol.get(pos.symbol) ?? pos.entryPrice;
+      openCostBasisUsd = add(openCostBasisUsd, mulFloor(pos.quantity, pos.entryPrice));
+      inPositionsUsd = add(inPositionsUsd, mulFloor(pos.quantity, markPrice));
+    }
+
+    const initialCapitalUsd = deps.initialCapitalUsd ?? parseDecimal('1000');
+    const availableUsd = sub(add(initialCapitalUsd, totalRealizedPnlUsd), openCostBasisUsd);
+    const totalEquityUsd = add(availableUsd, inPositionsUsd);
+    const unrealizedPnlUsd = sub(inPositionsUsd, openCostBasisUsd);
 
     return reply.code(200).send({
       mode: deps.mode,
       riskState,
       pendingOrdersCount: pendingOrders.length,
+      initialCapitalUsd: formatDecimal(initialCapitalUsd),
+      availableUsd: formatDecimal(availableUsd),
+      inPositionsUsd: formatDecimal(inPositionsUsd),
+      totalEquityUsd: formatDecimal(totalEquityUsd),
+      unrealizedPnlUsd: formatDecimal(unrealizedPnlUsd),
+      totalRealizedPnlUsd: formatDecimal(totalRealizedPnlUsd),
       dailyPnlUsd: formatDecimal(dailyPnlUsd),
       updatedAtMs: now,
       symbols: telemetry.symbols,

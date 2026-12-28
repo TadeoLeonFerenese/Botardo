@@ -180,6 +180,7 @@ export async function startBot(
     ledger,
     dashboardReader,
     getTelemetry: () => telemetry.getSnapshot(),
+    initialCapitalUsd: parseDecimal(String(env.maxCapitalUsd)),
     logger,
   });
 

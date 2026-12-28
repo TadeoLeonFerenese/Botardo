@@ -3,11 +3,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Botardo — Live Control Panel</title>
+  <title>Botardo — Panel en Vivo</title>
   <style>
     :root {
       --bg: #0b0f17;
       --card: #131a26;
+      --card-highlight: #162235;
       --border: #223047;
       --text: #e6edf7;
       --muted: #8ea0b8;
@@ -52,7 +53,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     .badge.warn { color: var(--amber); border-color: rgba(245,158,11,0.5); }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
       gap: 14px;
       margin-bottom: 18px;
     }
@@ -62,9 +63,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       border-radius: 12px;
       padding: 16px;
     }
+    .card.wallet {
+      background: var(--card-highlight);
+      border-color: rgba(56,189,248,0.45);
+    }
     .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
-    .value { font-size: 24px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
-    .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .value { font-size: 26px; font-weight: 800; margin-top: 6px; font-variant-numeric: tabular-nums; }
+    .sub { font-size: 13px; color: var(--muted); margin-top: 6px; }
+    .sub strong { color: var(--text); }
     .two-col {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
@@ -112,32 +118,35 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <div class="sub" id="last-refresh">Conectando...</div>
       </div>
       <div class="badges">
-        <span class="badge" id="mode-badge">MODE: --</span>
-        <span class="badge" id="risk-badge">RISK: --</span>
-        <span class="badge" id="pending-badge">PENDING: 0</span>
+        <span class="badge" id="mode-badge">MODO: --</span>
+        <span class="badge" id="risk-badge">ESTADO: --</span>
+        <span class="badge" id="pending-badge">PENDIENTES: 0</span>
       </div>
     </header>
 
     <section class="grid" id="kpi-grid">
+      <div class="card wallet">
+        <div class="label">Tu Guita Actual (Capital Total)</div>
+        <div class="value mono" id="total-equity">--</div>
+        <div class="sub" id="wallet-breakdown">Libre: -- · En crypto: --</div>
+        <div class="sub" id="wallet-pnl">Ganancia/Pérdida total: --</div>
+      </div>
       <div class="card">
         <div class="label">Precio Live (<span id="sym-name">BTCUSDT</span>)</div>
         <div class="value mono" id="sym-price">--</div>
         <div class="sub" id="sym-outcome">Esperando primer ciclo...</div>
       </div>
       <div class="card">
-        <div class="label">Tendencia (EMA 9 / EMA 21)</div>
-        <div class="value mono" id="sym-ema">--</div>
+        <div class="label">Qué está mirando el bot</div>
+        <div class="value mono" id="sym-rsi" style="font-size:22px;">RSI --</div>
+        <div class="sub mono" id="sym-ema">EMA 9: -- · EMA 21: --</div>
         <div class="sub" id="sym-ema-bias">--</div>
       </div>
       <div class="card">
-        <div class="label">Momentum &amp; Volatilidad</div>
-        <div class="value mono" id="sym-rsi">RSI --</div>
-        <div class="sub mono" id="sym-atr">ATR --</div>
-      </div>
-      <div class="card">
-        <div class="label">PnL Realizado Hoy (UTC)</div>
-        <div class="value mono" id="daily-pnl">0 USD</div>
+        <div class="label">Resultado de Hoy (UTC)</div>
+        <div class="value mono" id="daily-pnl">$0.00 USD</div>
         <div class="sub" id="open-pos-count">Posiciones abiertas: 0</div>
+        <div class="sub mono" id="sym-atr">Volatilidad (ATR): --</div>
       </div>
     </section>
 
@@ -185,6 +194,34 @@ export const DASHBOARD_JS = `(function () {
     return new Date(ms).toLocaleTimeString();
   }
 
+  function fmtUsd(val) {
+    var num = Number(val);
+    if (!Number.isFinite(num)) return '--';
+    return '$' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function fmtSignedUsd(val) {
+    var num = Number(val);
+    if (!Number.isFinite(num)) return '--';
+    var sign = num > 0 ? '+' : num < 0 ? '-' : '';
+    return sign + '$' + Math.abs(num).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function fmtNum(val, decimals) {
+    var num = Number(val);
+    if (!Number.isFinite(num)) return '--';
+    return num.toFixed(decimals === undefined ? 2 : decimals);
+  }
+
+  function describeOutcome(outcome, detail) {
+    if (outcome === 'HOLD' && detail === 'NO_SIGNAL') return 'Esperando oportunidad de compra';
+    if (outcome === 'HOLD' && detail === 'ALREADY_IN_POSITION') return 'En posición (monitoreando Stop-Loss)';
+    if (outcome === 'SKIPPED_OUTLIER') return 'Pico raro ignorado (protección anti-crash)';
+    if (outcome === 'SIGNAL_EXECUTED') return 'Orden ejecutada (' + detail + ')';
+    if (outcome === 'STOP_LOSS_EXECUTED') return 'Stop-Loss ejecutado';
+    return outcome + ' (' + detail + ')';
+  }
+
   function el(tag, text, className) {
     var node = document.createElement(tag);
     if (text !== undefined) node.textContent = String(text);
@@ -224,21 +261,36 @@ export const DASHBOARD_JS = `(function () {
       var data = await res.json();
 
       document.getElementById('last-refresh').textContent =
-        'Actualizado: ' + fmtTime(data.updatedAtMs) + ' (auto-refresh cada 4s)';
+        'Actualizado: ' + fmtTime(data.updatedAtMs) + ' (se actualiza solo cada 4s)';
 
       var modeBadge = document.getElementById('mode-badge');
-      modeBadge.textContent = 'MODE: ' + data.mode;
+      modeBadge.textContent = data.mode === 'LIVE' ? 'MODO: REAL (LIVE)' : 'MODO: PRUEBA (TESTNET)';
       modeBadge.className = 'badge ' + (data.mode === 'LIVE' ? 'warn' : 'ok');
 
       var riskBadge = document.getElementById('risk-badge');
-      riskBadge.textContent = 'RISK: ' + data.riskState;
+      riskBadge.textContent = data.riskState === 'ACTIVE' ? 'ESTADO: ACTIVO' : 'ESTADO: DETENIDO';
       riskBadge.className = 'badge ' + (data.riskState === 'ACTIVE' ? 'ok' : 'danger');
 
-      document.getElementById('pending-badge').textContent = 'PENDING: ' + data.pendingOrdersCount;
+      document.getElementById('pending-badge').textContent = 'PENDIENTES: ' + data.pendingOrdersCount;
 
-      var pnlEl = document.getElementById('daily-pnl');
-      pnlEl.textContent = data.dailyPnlUsd + ' USD';
-      pnlEl.className = 'value mono ' + (Number(data.dailyPnlUsd) < 0 ? 'neg' : 'pos');
+      var equityEl = document.getElementById('total-equity');
+      equityEl.textContent = fmtUsd(data.totalEquityUsd) + ' USD';
+      var totalDiff = Number(data.totalEquityUsd) - Number(data.initialCapitalUsd);
+      var totalPct = Number(data.initialCapitalUsd) > 0
+        ? (totalDiff / Number(data.initialCapitalUsd)) * 100
+        : 0;
+      equityEl.className = 'value mono ' + (totalDiff < 0 ? 'neg' : totalDiff > 0 ? 'pos' : '');
+
+      document.getElementById('wallet-breakdown').textContent =
+        'Libre: ' + fmtUsd(data.availableUsd) + ' · Invertido en crypto: ' + fmtUsd(data.inPositionsUsd);
+
+      var pnlLine = document.getElementById('wallet-pnl');
+      pnlLine.textContent =
+        'Ganancia/Pérdida acumulada: ' + fmtSignedUsd(totalDiff) + ' (' + (totalPct >= 0 ? '+' : '') + totalPct.toFixed(2) + '%) · Base: ' + fmtUsd(data.initialCapitalUsd);
+
+      var dailyEl = document.getElementById('daily-pnl');
+      dailyEl.textContent = fmtSignedUsd(data.dailyPnlUsd) + ' USD';
+      dailyEl.className = 'value mono ' + (Number(data.dailyPnlUsd) < 0 ? 'neg' : 'pos');
 
       document.getElementById('open-pos-count').textContent =
         'Posiciones abiertas: ' + data.openPositions.length;
@@ -246,52 +298,54 @@ export const DASHBOARD_JS = `(function () {
       var primary = data.symbols[0];
       if (primary) {
         document.getElementById('sym-name').textContent = primary.symbol;
-        document.getElementById('sym-price').textContent = '$' + primary.latestPrice;
+        document.getElementById('sym-price').textContent = fmtUsd(primary.latestPrice);
         document.getElementById('sym-outcome').textContent =
-          primary.outcome + ' (' + primary.detail + ') · ' + fmtTime(primary.updatedAtMs);
+          describeOutcome(primary.outcome, primary.detail) + ' · ' + fmtTime(primary.updatedAtMs);
 
         if (primary.indicators) {
+          var fast = Number(primary.indicators.fastEma);
+          var slow = Number(primary.indicators.slowEma);
           document.getElementById('sym-ema').textContent =
-            primary.indicators.fastEma + ' / ' + primary.indicators.slowEma;
-          var bias = Number(primary.indicators.fastEma) > Number(primary.indicators.slowEma)
-            ? 'Sesgo alcista (EMA9 > EMA21)'
-            : 'Sesgo bajista/lateral (EMA9 <= EMA21)';
+            'EMA 9: ' + fmtUsd(fast) + ' · EMA 21: ' + fmtUsd(slow);
+          var bias = fast > slow
+            ? 'Tendencia alcista — compra si RSI está entre 50 y 70'
+            : 'Tendencia bajista/lateral — esperando cruce alcista para comprar';
           document.getElementById('sym-ema-bias').textContent = bias;
-          document.getElementById('sym-rsi').textContent = 'RSI ' + primary.indicators.rsi;
-          document.getElementById('sym-atr').textContent = 'ATR ' + primary.indicators.atr;
+          document.getElementById('sym-rsi').textContent = 'RSI ' + fmtNum(primary.indicators.rsi, 2);
+          document.getElementById('sym-atr').textContent = 'Volatilidad (ATR): ' + fmtUsd(primary.indicators.atr);
         }
       }
 
       renderTable(
         'ticks-container',
-        ['Hora', 'Par', 'Precio', 'Resultado'],
+        ['Hora', 'Par', 'Precio', 'Qué hizo'],
         data.recentTicks.slice(0, 8).map(function (t) {
-          return [fmtTime(t.timestampMs), t.symbol, '$' + t.latestPrice, t.outcome + ' (' + t.detail + ')'];
+          return [fmtTime(t.timestampMs), t.symbol, fmtUsd(t.latestPrice), describeOutcome(t.outcome, t.detail)];
         }),
         'Esperando primer ciclo de mercado...'
       );
 
       renderTable(
         'positions-container',
-        ['Par', 'Cantidad', 'Entrada', 'Stop %'],
+        ['Par', 'Cantidad', 'Entrada', 'Stop-Loss'],
         data.openPositions.map(function (p) {
-          return [p.symbol, p.quantity, '$' + p.entryPrice, p.stopLossPct + '%'];
+          return [p.symbol, p.quantity, fmtUsd(p.entryPrice), fmtNum(p.stopLossPct, 2) + '%'];
         }),
         'Sin posiciones abiertas.'
       );
 
       renderTable(
         'orders-container',
-        ['Hora', 'Par', 'Lado', 'Cant.', 'Estado'],
+        ['Hora', 'Par', 'Tipo', 'Cantidad', 'Estado'],
         data.recentOrders.slice(0, 8).map(function (o) {
-          return [fmtTime(o.updatedAtMs), o.symbol, o.side, o.quantity, o.status];
+          return [fmtTime(o.updatedAtMs), o.symbol, o.side === 'BUY' ? 'COMPRA' : 'VENTA', o.quantity, o.status];
         }),
         'Sin órdenes registradas.'
       );
 
       renderTable(
         'audit-container',
-        ['Hora', 'Evento', 'Actor', 'Motivo'],
+        ['Hora', 'Evento', 'Quién', 'Motivo'],
         data.recentAuditEvents.slice(0, 8).map(function (a) {
           return [fmtTime(a.createdAtMs), a.eventType, a.actor, a.reason];
         }),
@@ -327,10 +381,10 @@ export const DASHBOARD_JS = `(function () {
   }
 
   document.getElementById('btn-kill').addEventListener('click', function () {
-    callControl('/v1/bot/kill-switch', { actor: 'dashboard', reason: 'Dashboard emergency stop' });
+    callControl('/v1/bot/kill-switch', { actor: 'dashboard', reason: 'Frenado desde el panel local' });
   });
   document.getElementById('btn-reactivate').addEventListener('click', function () {
-    callControl('/v1/bot/reactivate', { actor: 'dashboard', confirmation: 'Confirmed from local dashboard' });
+    callControl('/v1/bot/reactivate', { actor: 'dashboard', confirmation: 'Confirmado desde panel local' });
   });
   document.getElementById('btn-reconcile').addEventListener('click', function () {
     callControl('/v1/bot/reconcile');

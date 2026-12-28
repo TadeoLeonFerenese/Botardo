@@ -76,6 +76,15 @@ export function createSqlitePositionLedger(db: BotDatabase): PositionLedgerPort 
       return row !== undefined ? parseDecimal(row.realizedPnlUsd) : ZERO_DECIMAL;
     },
 
+    async getTotalRealizedPnlUsd(): Promise<Decimal> {
+      const rows = await db.select().from(dailyPnl);
+      let total = ZERO_DECIMAL;
+      for (const row of rows) {
+        total = add(total, parseDecimal(row.realizedPnlUsd));
+      }
+      return total;
+    },
+
     async addDailyRealizedPnlUsd(
       utcDay: string,
       deltaUsd: Decimal,

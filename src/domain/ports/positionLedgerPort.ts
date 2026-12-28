@@ -15,5 +15,6 @@ export interface PositionLedgerPort {
   upsertOpenPosition(position: PersistedSpotPosition): Promise<void>;
   deleteOpenPosition(symbol: string): Promise<void>;
   getDailyRealizedPnlUsd(utcDay: string): Promise<Decimal>;
+  getTotalRealizedPnlUsd(): Promise<Decimal>;
   addDailyRealizedPnlUsd(utcDay: string, deltaUsd: Decimal, updatedAtMs: number): Promise<Decimal>;
 }
