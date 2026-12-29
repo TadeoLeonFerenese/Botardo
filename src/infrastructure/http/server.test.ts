@@ -255,6 +255,20 @@ describe('httpControlServer', () => {
         dailyPnlUsd: '0',
         symbols: [{ symbol: 'BTCUSDT', latestPrice: '67000', outcome: 'HOLD' }],
       });
+
+      const unauthedTelemetry = await server.inject({ method: 'GET', url: '/v1/bot/telemetry' });
+      expect(unauthedTelemetry.statusCode).toBe(401);
+
+      const authedTelemetry = await server.inject({
+        method: 'GET',
+        url: '/v1/bot/telemetry',
+        headers: { authorization: `Bearer ${TEST_TOKEN}` },
+      });
+      expect(authedTelemetry.statusCode).toBe(200);
+      expect(authedTelemetry.json()).toMatchObject({
+        mode: 'TESTNET',
+        totalEquityUsd: '1000',
+      });
     } finally {
       await server.close();
       dbHandle.close();

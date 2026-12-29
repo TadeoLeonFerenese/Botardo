@@ -1,0 +1,17 @@
+services:
+  botardo:
+    build: .
+    container_name: botardo
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - HOST=0.0.0.0
+      - PORT=3001
+      - DATABASE_URL=file:/app/data/bot.db
+    volumes:
+      - ./data:/app/data
+    ports:
+      # Bound to loopback by default so port 3001 is NEVER exposed to the public internet.
+      # Access remotely via Tailscale or SSH port-forwarding.
+      - '127.0.0.1:3001:3001'

@@ -143,9 +143,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <div class="sub" id="sym-ema-bias">--</div>
       </div>
       <div class="card">
-        <div class="label">Resultado de Hoy (UTC)</div>
-        <div class="value mono" id="daily-pnl">$0.00 USD</div>
-        <div class="sub" id="open-pos-count">Posiciones abiertas: 0</div>
+        <div class="label">Ganancia Abierta / Hoy (UTC)</div>
+        <div class="value mono" id="unrealized-pnl">$0.00 USD</div>
+        <div class="sub" id="daily-pnl-sub">Cerrado hoy: $0.00 USD · Posiciones: 0</div>
         <div class="sub mono" id="sym-atr">Volatilidad (ATR): --</div>
       </div>
     </section>
@@ -288,12 +288,13 @@ export const DASHBOARD_JS = `(function () {
       pnlLine.textContent =
         'Ganancia/Pérdida acumulada: ' + fmtSignedUsd(totalDiff) + ' (' + (totalPct >= 0 ? '+' : '') + totalPct.toFixed(2) + '%) · Base: ' + fmtUsd(data.initialCapitalUsd);
 
-      var dailyEl = document.getElementById('daily-pnl');
-      dailyEl.textContent = fmtSignedUsd(data.dailyPnlUsd) + ' USD';
-      dailyEl.className = 'value mono ' + (Number(data.dailyPnlUsd) < 0 ? 'neg' : 'pos');
+      var unrealizedNum = Number(data.unrealizedPnlUsd || 0);
+      var unrealizedEl = document.getElementById('unrealized-pnl');
+      unrealizedEl.textContent = fmtSignedUsd(unrealizedNum) + ' USD';
+      unrealizedEl.className = 'value mono ' + (unrealizedNum < 0 ? 'neg' : unrealizedNum > 0 ? 'pos' : '');
 
-      document.getElementById('open-pos-count').textContent =
-        'Posiciones abiertas: ' + data.openPositions.length;
+      document.getElementById('daily-pnl-sub').textContent =
+        'Cerrado hoy: ' + fmtSignedUsd(data.dailyPnlUsd) + ' USD · Posiciones abiertas: ' + data.openPositions.length;
 
       var primary = data.symbols[0];
       if (primary) {

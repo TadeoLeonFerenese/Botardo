@@ -95,7 +95,7 @@ export async function createHttpControlServer(
     return reply.code(200).type('application/javascript; charset=utf-8').send(DASHBOARD_JS);
   });
 
-  app.get('/dashboard/snapshot', async (_request, reply) => {
+  async function buildSnapshotPayload() {
     const now = (deps.nowMs ?? Date.now)();
     const utcDay = new Date(now).toISOString().slice(0, 10);
 
@@ -144,7 +144,7 @@ export async function createHttpControlServer(
     const totalEquityUsd = add(availableUsd, inPositionsUsd);
     const unrealizedPnlUsd = sub(inPositionsUsd, openCostBasisUsd);
 
-    return reply.code(200).send({
+    return {
       mode: deps.mode,
       riskState,
       pendingOrdersCount: pendingOrders.length,
@@ -176,7 +176,11 @@ export async function createHttpControlServer(
         updatedAtMs: order.updatedAtMs,
       })),
       recentAuditEvents,
-    });
+    };
+  }
+
+  app.get('/dashboard/snapshot', async (_request, reply) => {
+    return reply.code(200).send(await buildSnapshotPayload());
   });
 
   app.get('/health', async (_request, reply) => {
@@ -212,6 +216,10 @@ export async function createHttpControlServer(
           riskState,
           pendingOrdersCount: pendingOrders.length,
         });
+      });
+
+      v1.get('/bot/telemetry', async (_request, reply) => {
+        return reply.code(200).send(await buildSnapshotPayload());
       });
 
       v1.post('/bot/kill-switch', async (request, reply) => {
