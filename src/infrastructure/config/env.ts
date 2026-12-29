@@ -66,6 +66,7 @@ export interface BaseAppEnv {
   readonly tradingNotionalUsd: number;
   readonly telegramBotToken?: string;
   readonly telegramAllowedChatId?: string;
+  readonly corsOrigins?: readonly string[];
 }
 
 export interface TestnetEnv extends BaseAppEnv {
@@ -146,6 +147,7 @@ const rawEnvSchema = z.object({
   TRADING_NOTIONAL_USD: optionalFiniteNumber,
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_ALLOWED_CHAT_ID: z.string().optional(),
+  CORS_ORIGINS: z.string().optional(),
 });
 
 function validateBaseUrl(
@@ -321,6 +323,44 @@ export function parseEnv(
     });
   }
 
+  let corsOrigins: readonly string[] | undefined;
+  if (data.CORS_ORIGINS !== undefined) {
+    const rawItems = data.CORS_ORIGINS.split(',')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+    if (rawItems.length === 0) {
+      issues.push({ field: 'CORS_ORIGINS', message: 'Must include at least one valid origin' });
+    } else {
+      const normalizedOrigins: string[] = [];
+      for (const item of rawItems) {
+        if (item === '*') {
+          issues.push({ field: 'CORS_ORIGINS', message: 'Wildcard "*" origin is not allowed' });
+          continue;
+        }
+        try {
+          const parsedOrigin = new URL(item);
+          const allowedProtocol =
+            parsedOrigin.protocol === 'https:' ||
+            parsedOrigin.protocol === 'http:' ||
+            parsedOrigin.protocol === 'capacitor:';
+          if (!allowedProtocol || parsedOrigin.host.length === 0) {
+            issues.push({
+              field: 'CORS_ORIGINS',
+              message: `Invalid origin protocol or host: ${item}`,
+            });
+            continue;
+          }
+          normalizedOrigins.push(`${parsedOrigin.protocol}//${parsedOrigin.host}`);
+        } catch {
+          issues.push({ field: 'CORS_ORIGINS', message: `Invalid origin URL: ${item}` });
+        }
+      }
+      if (normalizedOrigins.length > 0) {
+        corsOrigins = Object.freeze(normalizedOrigins);
+      }
+    }
+  }
+
   if (issues.length > 0) {
     throw new EnvConfigError(issues);
   }
@@ -363,6 +403,7 @@ export function parseEnv(
       ...(data.TELEGRAM_ALLOWED_CHAT_ID !== undefined
         ? { telegramAllowedChatId: data.TELEGRAM_ALLOWED_CHAT_ID }
         : {}),
+      ...(corsOrigins !== undefined ? { corsOrigins } : {}),
       apiBearerToken: data.API_BEARER_TOKEN,
       binanceApiKey: data.BINANCE_API_KEY,
       binanceApiSecret: data.BINANCE_API_SECRET,
@@ -390,6 +431,7 @@ export function parseEnv(
     ...(data.TELEGRAM_ALLOWED_CHAT_ID !== undefined
       ? { telegramAllowedChatId: data.TELEGRAM_ALLOWED_CHAT_ID }
       : {}),
+    ...(corsOrigins !== undefined ? { corsOrigins } : {}),
     ...(data.API_BEARER_TOKEN !== undefined ? { apiBearerToken: data.API_BEARER_TOKEN } : {}),
     ...(data.BINANCE_API_KEY !== undefined ? { binanceApiKey: data.BINANCE_API_KEY } : {}),
     ...(data.BINANCE_API_SECRET !== undefined ? { binanceApiSecret: data.BINANCE_API_SECRET } : {}),

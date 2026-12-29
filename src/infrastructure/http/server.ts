@@ -64,6 +64,8 @@ export async function createHttpControlServer(
   await app.register(cors, {
     origin:
       deps.corsOrigins === undefined || deps.corsOrigins === false ? false : [...deps.corsOrigins],
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
   });
   await app.register(rateLimit, {
     max: deps.rateLimitMax ?? DEFAULT_RATE_LIMIT_MAX,

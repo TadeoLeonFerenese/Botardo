@@ -4,7 +4,7 @@ import tseslint from 'typescript-eslint';
 
 export default [
   {
-    ignores: ['dist/**', 'coverage/**', 'node_modules/**', '.atl/**', 'openspec/**'],
+    ignores: ['dist/**', 'coverage/**', 'node_modules/**', '.atl/**', 'openspec/**', '.github/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,

@@ -274,4 +274,43 @@ describe('httpControlServer', () => {
       dbHandle.close();
     }
   });
+
+  it('enforces explicit CORS allowlist for external clients like quant-pulse', async () => {
+    const dbHandle = await openDatabase(':memory:');
+    const repository = createSqliteBotRepository(dbHandle.db);
+    const server = await createHttpControlServer({
+      mode: 'TESTNET',
+      apiBearerToken: TEST_TOKEN,
+      repository,
+      exchange: makeShadowExchange(),
+      alerts: { notify: () => Promise.resolve() },
+      corsOrigins: ['https://localhost', 'capacitor://localhost'],
+    });
+
+    try {
+      const allowed = await server.inject({
+        method: 'GET',
+        url: '/v1/bot/telemetry',
+        headers: {
+          authorization: `Bearer ${TEST_TOKEN}`,
+          origin: 'https://localhost',
+        },
+      });
+      expect(allowed.statusCode).toBe(200);
+      expect(allowed.headers['access-control-allow-origin']).toBe('https://localhost');
+
+      const blocked = await server.inject({
+        method: 'GET',
+        url: '/v1/bot/telemetry',
+        headers: {
+          authorization: `Bearer ${TEST_TOKEN}`,
+          origin: 'https://evil.example.com',
+        },
+      });
+      expect(blocked.headers['access-control-allow-origin']).toBeUndefined();
+    } finally {
+      await server.close();
+      dbHandle.close();
+    }
+  });
 });

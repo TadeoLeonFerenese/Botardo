@@ -174,6 +174,7 @@ export async function startBot(
   const server = await createHttpControlServer({
     mode: env.exchangeMode,
     ...(env.apiBearerToken !== undefined ? { apiBearerToken: env.apiBearerToken } : {}),
+    ...(env.corsOrigins !== undefined ? { corsOrigins: env.corsOrigins } : {}),
     repository,
     exchange,
     alerts,

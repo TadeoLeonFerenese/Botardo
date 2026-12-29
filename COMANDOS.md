@@ -122,3 +122,33 @@ scp -i "$env:USERPROFILE\Downloads\ssh-key-2026-12-29.key" ubuntu@144.33.24.230:
 - `/reactivate <confirmación>` — volver a activar el bot.
 - `/reconcile` — reconciliar órdenes pendientes con Binance.
 - `/help` — ver la lista de comandos.
+
+---
+
+## 9. Conectar `quant-pulse` (APK Android) por HTTPS privado con Tailscale Serve
+
+Cero puertos abiertos a internet: solo tus dispositivos con Tailscale pueden ver Botardo.
+
+1. **Instalar Tailscale en tu celular** (Play Store → iniciar sesión con tu cuenta Google/GitHub).
+2. **Instalar Tailscale en Oracle Ubuntu**:
+   ```bash
+   curl -fsSL https://tailscale.com/install.sh | sh
+   sudo tailscale up
+   ```
+   _(Abrí el link que te tira en tu navegador para vincular `botardo-vm` a tu misma cuenta de Tailscale)._
+3. **Exponer el puerto 3001 SOLO dentro de tu red privada Tailscale con HTTPS automático**:
+   ```bash
+   sudo tailscale serve --bg 3001
+   tailscale serve status
+   ```
+   Te va a dar una URL HTTPS privada tipo `https://botardo-vm.tailXXXX.ts.net`.
+4. **Habilitar `API_BEARER_TOKEN` + `CORS_ORIGINS` en `~/Botardo/.env` en Oracle**:
+   ```env
+   API_BEARER_TOKEN=tu-secreto-largo-de-32-o-mas-caracteres
+   CORS_ORIGINS=https://localhost,http://localhost,capacitor://localhost,http://localhost:5173
+   ```
+   Y reiniciar Botardo:
+   ```bash
+   cd ~/Botardo && git pull origin main && docker compose up -d --build
+   ```
+5. En la pestaña **Botardo** de **`quant-pulse`**, pegás tu URL privada de Tailscale + tu `API_BEARER_TOKEN` y listo.

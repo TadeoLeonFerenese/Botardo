@@ -3,6 +3,7 @@ coverage/
 node_modules/
 openspec/
 .atl/
+.github/
 package-lock.json
 AGENT.md
 

@@ -271,4 +271,19 @@ describe('parseEnv (fail-closed env-config)', () => {
       }),
     ).toThrow(EnvConfigError);
   });
+
+  it('validates CORS_ORIGINS allowlist and rejects wildcard "*" fail-closed', () => {
+    const valid = parseEnv({
+      CORS_ORIGINS: ' https://localhost , capacitor://localhost , http://localhost:5173/ ',
+    });
+    expect(valid.corsOrigins).toEqual([
+      'https://localhost',
+      'capacitor://localhost',
+      'http://localhost:5173',
+    ]);
+
+    expect(() => parseEnv({ CORS_ORIGINS: '*' })).toThrow(EnvConfigError);
+    expect(() => parseEnv({ CORS_ORIGINS: 'not-a-url' })).toThrow(EnvConfigError);
+    expect(() => parseEnv({ CORS_ORIGINS: ' , ' })).toThrow(EnvConfigError);
+  });
 });
