@@ -119,6 +119,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </div>
       <div class="badges">
         <span class="badge" id="mode-badge">MODO: --</span>
+        <span class="badge" id="profile-badge">PERFIL: --</span>
         <span class="badge" id="risk-badge">ESTADO: --</span>
         <span class="badge" id="pending-badge">PENDIENTES: 0</span>
       </div>
@@ -148,6 +149,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <div class="sub" id="daily-pnl-sub">Cerrado hoy: $0.00 USD · Posiciones: 0</div>
         <div class="sub mono" id="sym-atr">Volatilidad (ATR): --</div>
       </div>
+    </section>
+
+    <section class="card" style="margin-bottom:18px;">
+      <h2>Mercado en Vivo (Todos los Pares Monitoreados)</h2>
+      <div id="markets-container" class="empty">Esperando lecturas de mercado...</div>
     </section>
 
     <section class="card" style="margin-bottom:18px;">
@@ -267,6 +273,11 @@ export const DASHBOARD_JS = `(function () {
       modeBadge.textContent = data.mode === 'LIVE' ? 'MODO: REAL (LIVE)' : 'MODO: PRUEBA (TESTNET)';
       modeBadge.className = 'badge ' + (data.mode === 'LIVE' ? 'warn' : 'ok');
 
+      var profileBadge = document.getElementById('profile-badge');
+      var profile = data.strategyProfile || 'BALANCED';
+      profileBadge.textContent = 'PERFIL: ' + profile;
+      profileBadge.className = 'badge ' + (profile === 'AGGRESSIVE' ? 'warn' : 'ok');
+
       var riskBadge = document.getElementById('risk-badge');
       riskBadge.textContent = data.riskState === 'ACTIVE' ? 'ESTADO: ACTIVO' : 'ESTADO: DETENIDO';
       riskBadge.className = 'badge ' + (data.riskState === 'ACTIVE' ? 'ok' : 'danger');
@@ -307,15 +318,29 @@ export const DASHBOARD_JS = `(function () {
           var fast = Number(primary.indicators.fastEma);
           var slow = Number(primary.indicators.slowEma);
           document.getElementById('sym-ema').textContent =
-            'EMA 9: ' + fmtUsd(fast) + ' · EMA 21: ' + fmtUsd(slow);
+            'EMA rápida: ' + fmtUsd(fast) + ' · EMA lenta: ' + fmtUsd(slow);
           var bias = fast > slow
-            ? 'Tendencia alcista — compra si RSI está entre 50 y 70'
-            : 'Tendencia bajista/lateral — esperando cruce alcista para comprar';
+            ? 'Tendencia alcista — buscando entrada por momentum'
+            : 'Tendencia bajista/lateral — esperando cruce alcista';
           document.getElementById('sym-ema-bias').textContent = bias;
           document.getElementById('sym-rsi').textContent = 'RSI ' + fmtNum(primary.indicators.rsi, 2);
           document.getElementById('sym-atr').textContent = 'Volatilidad (ATR): ' + fmtUsd(primary.indicators.atr);
         }
       }
+
+      renderTable(
+        'markets-container',
+        ['Par', 'Precio Live', 'EMA Rápida / Lenta', 'RSI', 'ATR', 'Estado'],
+        (data.symbols || []).map(function (s) {
+          var emaText = s.indicators
+            ? fmtUsd(s.indicators.fastEma) + ' / ' + fmtUsd(s.indicators.slowEma)
+            : '--';
+          var rsiText = s.indicators ? fmtNum(s.indicators.rsi, 2) : '--';
+          var atrText = s.indicators ? fmtUsd(s.indicators.atr) : '--';
+          return [s.symbol, fmtUsd(s.latestPrice), emaText, rsiText, atrText, describeOutcome(s.outcome, s.detail)];
+        }),
+        'Esperando lecturas de mercado...'
+      );
 
       renderTable(
         'ticks-container',

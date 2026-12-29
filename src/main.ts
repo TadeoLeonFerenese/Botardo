@@ -5,7 +5,7 @@ import { createAutonomousTradingLoop } from './application/tradingLoop.ts';
 import type { AlertNotifierPort } from './domain/ports/alertNotifierPort.ts';
 import type { ExchangePort, SpotSymbolRules } from './domain/ports/exchangePort.ts';
 import { parseDecimal } from './domain/risk/decimal.ts';
-import type { SpotStrategyConfig } from './domain/strategy/spotStrategy.ts';
+import { getSpotStrategyConfig } from './domain/strategy/strategyProfiles.ts';
 import { parseEnv } from './infrastructure/config/env.ts';
 import { openDatabase } from './infrastructure/db/client.ts';
 import {
@@ -24,20 +24,6 @@ import {
   createTelegramBotAdapter,
   type TelegramBotAdapter,
 } from './infrastructure/telegram/telegramBotAdapter.ts';
-
-const DEFAULT_STRATEGY_CONFIG: SpotStrategyConfig = {
-  strategyId: 'ema-rsi-spot-v1',
-  fastEmaPeriod: 9,
-  slowEmaPeriod: 21,
-  rsiPeriod: 14,
-  rsiBuyMin: parseDecimal('50'),
-  rsiBuyMax: parseDecimal('70'),
-  rsiOverboughtExit: parseDecimal('78'),
-  atrPeriod: 14,
-  atrStopMultiplier: parseDecimal('2'),
-  minStopLossPct: parseDecimal('1'),
-  maxStopLossPct: parseDecimal('5'),
-};
 
 function buildDefaultShadowRules(symbols: readonly string[]): Record<string, SpotSymbolRules> {
   const rules: Record<string, SpotSymbolRules> = {};
@@ -163,7 +149,7 @@ export async function startBot(
       interval: env.tradingInterval,
       candleLimit: 60,
       pollMs: env.tradingPollMs,
-      strategyConfig: DEFAULT_STRATEGY_CONFIG,
+      strategyConfig: getSpotStrategyConfig(env.strategyProfile),
       tradeNotionalUsd: parseDecimal(String(env.tradingNotionalUsd)),
       maxCapitalUsd: parseDecimal(String(env.maxCapitalUsd)),
       maxPositionUsd: parseDecimal(String(env.maxPositionUsd)),
@@ -182,6 +168,7 @@ export async function startBot(
     dashboardReader,
     getTelemetry: () => telemetry.getSnapshot(),
     initialCapitalUsd: parseDecimal(String(env.maxCapitalUsd)),
+    strategyProfile: env.strategyProfile,
     logger,
   });
 
@@ -204,6 +191,7 @@ export async function startBot(
       port: env.port,
       mode: env.exchangeMode,
       tradingEnabled: env.tradingEnabled,
+      strategyProfile: env.strategyProfile,
       telegramEnabled: telegramBot !== undefined,
       symbols: env.tradingSymbols,
       interval: env.tradingInterval,

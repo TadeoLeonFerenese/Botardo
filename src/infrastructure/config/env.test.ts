@@ -55,6 +55,7 @@ describe('parseEnv (fail-closed env-config)', () => {
       tradingInterval: '15m',
       tradingPollMs: 60_000,
       tradingNotionalUsd: 50,
+      strategyProfile: 'BALANCED',
     });
     expect(Object.isFrozen(env)).toBe(true);
     expect('apiBearerToken' in env).toBe(false);
@@ -234,7 +235,12 @@ describe('parseEnv (fail-closed env-config)', () => {
     expect(custom.tradingInterval).toBe('1h');
     expect(custom.tradingPollMs).toBe(15_000);
     expect(custom.tradingNotionalUsd).toBe(40);
+    expect(custom.strategyProfile).toBe('BALANCED');
 
+    const aggressive = parseEnv({ STRATEGY_PROFILE: 'AGGRESSIVE' });
+    expect(aggressive.strategyProfile).toBe('AGGRESSIVE');
+
+    expect(() => parseEnv({ STRATEGY_PROFILE: 'YOLO' })).toThrow(EnvConfigError);
     expect(() => parseEnv({ TRADING_POLL_MS: '1000' })).toThrow(EnvConfigError);
     expect(() => parseEnv({ TRADING_NOTIONAL_USD: '500', MAX_POSITION_USD: '100' })).toThrow(
       EnvConfigError,

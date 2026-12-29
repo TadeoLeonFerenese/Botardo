@@ -21,6 +21,10 @@ import {
   sub,
   ZERO_DECIMAL,
 } from '../../domain/risk/decimal.ts';
+import {
+  DEFAULT_STRATEGY_PROFILE,
+  type StrategyProfile,
+} from '../../domain/strategy/strategyProfiles.ts';
 import type { DashboardReader } from '../db/sqliteBotRepository.ts';
 import { verifyBearerToken } from './bearerAuth.ts';
 import { DASHBOARD_HTML, DASHBOARD_JS } from './dashboardAssets.ts';
@@ -48,6 +52,7 @@ export interface HttpControlServerDeps {
   readonly dashboardReader?: DashboardReader;
   readonly getTelemetry?: () => TelemetrySnapshot;
   readonly initialCapitalUsd?: Decimal;
+  readonly strategyProfile?: StrategyProfile;
   readonly logger?: Logger;
   readonly corsOrigins?: readonly string[] | false;
   readonly rateLimitMax?: number;
@@ -148,6 +153,7 @@ export async function createHttpControlServer(
 
     return {
       mode: deps.mode,
+      strategyProfile: deps.strategyProfile ?? DEFAULT_STRATEGY_PROFILE,
       riskState,
       pendingOrdersCount: pendingOrders.length,
       initialCapitalUsd: formatDecimal(initialCapitalUsd),

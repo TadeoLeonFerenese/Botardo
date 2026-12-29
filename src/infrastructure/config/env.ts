@@ -5,6 +5,11 @@ import {
   type ExchangeMode,
 } from '../../domain/exchangeMode.ts';
 import type { CandleInterval } from '../../domain/ports/marketDataPort.ts';
+import {
+  DEFAULT_STRATEGY_PROFILE,
+  STRATEGY_PROFILES,
+  type StrategyProfile,
+} from '../../domain/strategy/strategyProfiles.ts';
 import { LOG_LEVELS, type LogLevel } from '../logging/logger.ts';
 
 export const DEFAULT_TESTNET_BASE_URL = 'https://testnet.binance.vision';
@@ -64,6 +69,7 @@ export interface BaseAppEnv {
   readonly tradingInterval: CandleInterval;
   readonly tradingPollMs: number;
   readonly tradingNotionalUsd: number;
+  readonly strategyProfile: StrategyProfile;
   readonly telegramBotToken?: string;
   readonly telegramAllowedChatId?: string;
   readonly corsOrigins?: readonly string[];
@@ -145,6 +151,11 @@ const rawEnvSchema = z.object({
     .default(DEFAULT_TRADING_INTERVAL),
   TRADING_POLL_MS: optionalInteger,
   TRADING_NOTIONAL_USD: optionalFiniteNumber,
+  STRATEGY_PROFILE: z
+    .enum(STRATEGY_PROFILES, {
+      error: `Must be one of: ${STRATEGY_PROFILES.join(', ')}`,
+    })
+    .default(DEFAULT_STRATEGY_PROFILE),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_ALLOWED_CHAT_ID: z.string().optional(),
   CORS_ORIGINS: z.string().optional(),
@@ -368,6 +379,7 @@ export function parseEnv(
   const tradingEnabled = data.TRADING_ENABLED === 'true';
   const tradingSymbols = Object.freeze(parsedSymbols);
   const tradingInterval: CandleInterval = data.TRADING_INTERVAL;
+  const strategyProfile: StrategyProfile = data.STRATEGY_PROFILE;
 
   if (data.EXCHANGE_MODE === 'LIVE') {
     if (
@@ -397,6 +409,7 @@ export function parseEnv(
       tradingInterval,
       tradingPollMs,
       tradingNotionalUsd,
+      strategyProfile,
       ...(data.TELEGRAM_BOT_TOKEN !== undefined
         ? { telegramBotToken: data.TELEGRAM_BOT_TOKEN }
         : {}),
@@ -427,6 +440,7 @@ export function parseEnv(
     tradingInterval,
     tradingPollMs,
     tradingNotionalUsd,
+    strategyProfile,
     ...(data.TELEGRAM_BOT_TOKEN !== undefined ? { telegramBotToken: data.TELEGRAM_BOT_TOKEN } : {}),
     ...(data.TELEGRAM_ALLOWED_CHAT_ID !== undefined
       ? { telegramAllowedChatId: data.TELEGRAM_ALLOWED_CHAT_ID }
